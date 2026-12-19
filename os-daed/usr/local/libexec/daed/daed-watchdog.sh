@@ -1,8 +1,8 @@
 #!/bin/sh
 # Fail-Open Watchdog for Rust DAED on OPNsense
 # 1. 进程意外崩溃（OOM/Panic/SIGKILL）时 1 秒内清空 PF 锚点并销毁 daed0，确保全屋直连不断网
-# 2. 按指数退避自动拉起 daed，待就绪后自动恢复 PF 锚点
-# 3. 每 10 秒核查 PF 锚点一致性：运行态锚点被外部清掉则自愈补刷，待机态锚点残留则立即清理
+# 2. 每 10 秒对 control.sock 执行 Liveness 假死探针：连续 2 次超时即判定进程死锁/假死，立即 Fail-Open 清 PF 并强杀重启
+# 3. 按指数退避自动拉起 daed，待就绪后自动恢复 PF 锚点，并每 10 秒自愈 PF 锚点一致性
 
 set -u
 
@@ -70,6 +70,15 @@ sync_pf_consistency() {
     fi
 }
 
+check_liveness() {
+    # 探测本地控制通道响应（无论是 running 还是 standby，健康进程均在 <50ms 内响应）
+    if [ ! -S "$CTRL_SOCK" ]; then
+        return 1
+    fi
+    "$DAED_BIN" wait-ready --control "$CTRL_SOCK" --timeout 3s --json >/dev/null 2>&1
+    return $?
+}
+
 CHILD_PID=""
 
 on_term() {
@@ -117,11 +126,26 @@ while [ ! -f "$STOP_FLAG" ]; do
     fi
 
     tick=0
+    hang_fails=0
+    hung_killed=0
     while [ ! -f "$STOP_FLAG" ] && kill -0 "$CHILD_PID" 2>/dev/null; do
         sleep 1
         tick=$((tick + 1))
         if [ $((tick % 10)) -eq 0 ]; then
             sync_pf_consistency
+            if check_liveness; then
+                hang_fails=0
+            else
+                hang_fails=$((hang_fails + 1))
+                log_msg "WARN: daed pid=$CHILD_PID liveness probe timeout (${hang_fails}/2)"
+                if [ "$hang_fails" -ge 2 ]; then
+                    log_msg "ALERT: daed pid=$CHILD_PID failed 2 consecutive liveness probes (hung/deadlocked); Fail-Open PF cleared, force-restarting"
+                    fail_open_clear_pf
+                    kill -9 "$CHILD_PID" 2>/dev/null || true
+                    hung_killed=1
+                    break
+                fi
+            fi
         fi
     done
 
@@ -130,7 +154,7 @@ while [ ! -f "$STOP_FLAG" ]; do
         on_term
     fi
 
-    # 进程异常崩溃：第一时间 Fail-Open 清 PF 保全屋直连不断网！
+    # 进程异常崩溃或假死强杀：第一时间 Fail-Open 清 PF 保全屋直连不断网！
     wait "$CHILD_PID" 2>/dev/null
     exit_code=$?
     fail_open_clear_pf
@@ -141,7 +165,9 @@ while [ ! -f "$STOP_FLAG" ]; do
     if [ "$lived" -ge 30 ]; then
         backoff=2
     fi
-    log_msg "ALERT: daed pid=$CHILD_PID exited unexpectedly (code=$exit_code, lived=${lived}s); Fail-Open PF cleared, restarting in ${backoff}s"
+    if [ "$hung_killed" -eq 0 ]; then
+        log_msg "ALERT: daed pid=$CHILD_PID exited unexpectedly (code=$exit_code, lived=${lived}s); Fail-Open PF cleared, restarting in ${backoff}s"
+    fi
 
     # 退避等待期间可随时响应停止信号
     waited=0

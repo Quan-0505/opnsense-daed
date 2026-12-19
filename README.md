@@ -16,7 +16,7 @@
      - **NVIDIA / Mellanox ConnectX 全系**：**ConnectX-3 / 3 Pro**（`mlxen`）、**ConnectX-4 / 4 Lx / 5 / 5 Ex / 6 / 6 Dx / 6 Lx / 7** 含 PF 与 SR-IOV VF（`mce` / `mlx5en`）
      - **企业与官方商用硬件**：AMD EPYC Embedded / OPNsense DEC 标配 10GbE（`axp`）、Broadcom NetXtreme-E/II（`bnxt` / `bxe` / `bce` / `bge`）、Chelsio T3–T7（`cxl` / `cxlv` / `cc` / `ccv` / `cxgbe`）、Cisco UCS VIC（`enic`）、QLogic FastLinQ（`qlnxe` / `qlxgb*`）、Emulex（`oce`）、Solarflare（`sfxge`）、Marvell Aquantia AQC107/113（`aq`）
      - **软路由与云端虚拟化**：Realtek RTL8111/8125/8126/8127（`re` / `rge`）、USB 2.5G/5G MIFI（`ure` / `axge` / `muge` / `cdce` / `urndis`）、Proxmox/KVM `vtnet`、VMware `vmx`、Hyper-V `hn`、AWS `ena`、GCP `gve`、Azure `mana`
-   - **Fail-Open 崩溃熔断看门狗（`daed-watchdog.sh`）**：一旦 `daed` 进程意外崩溃（OOM / Panic / `SIGKILL`），1 秒内自动清空 `anchor "daed"` 并销毁 `daed0`（保全屋直连不断网），指数退避拉起就绪后自动恢复 PF 锚点；同时每 10 秒校验 PF 一致性并自动自愈。
+   - **Fail-Open 崩溃与假死熔断看门狗（`daed-watchdog.sh`）**：一旦 `daed` 进程意外崩溃（OOM / Panic / `SIGKILL`），1 秒内自动清空 `anchor "daed"` 并销毁 `daed0`（保全屋直连不断网）；每 10 秒对 `control.sock` 执行 Liveness 假死探针，连续 2 次超时即判定死锁并触发 Fail-Open 清 PF + 强杀自动拉起，同时每 10 秒校验 PF 一致性自动自愈。
    - **OPNsense 生命周期钩子（`daed.inc`）**：挂接 `bootup`、`local`、`newwanip` 事件自动同步 PF 锚点；配备 `newsyslog` 日志轮转（5 MB 自动压缩保留 5 份）与 `sqlite3.backup()` 在线数据库热备（保留最近 5 份快照）。
 3. **OPNsense 原生 UI 融合（`服务 → Rust DAED`）**
    - 原生 `nav-tabs` 单级菜单，同源 `lighttpd` 反代（`/daed-ui/`，启用 `server.stream-response-body = 2` 零缓冲直通 SSE 实时推送与 WebSocket Upgrade）。

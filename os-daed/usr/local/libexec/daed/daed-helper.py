@@ -1193,7 +1193,7 @@ def diagnose():
     wd_pid = read_watchdog_pid()
     snaps = sorted(BACKUP_DIR.glob("daed-*.db"), key=lambda p: p.stat().st_mtime, reverse=True) if BACKUP_DIR.exists() else []
     if wd_pid:
-        wd_detail = f"看门狗在线（PID {wd_pid}，崩溃 1s 自动 Fail-Open 清 PF 并拉起）；已保留 {len(snaps)} 份 daed.db 热备"
+        wd_detail = f"看门狗在线（PID {wd_pid}，崩溃 1s / 假死 20s 自动 Fail-Open 清 PF 并拉起）；已保留 {len(snaps)} 份 daed.db 热备"
         wd_status = "pass"
     elif proc:
         wd_detail = f"服务正在运行但未由看门狗托管（建议重启一次启用 Fail-Open 守护）；已保留 {len(snaps)} 份热备"
