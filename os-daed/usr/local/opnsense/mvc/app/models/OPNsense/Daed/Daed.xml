@@ -1,0 +1,68 @@
+<model>
+    <mount>//OPNsense/Daed</mount>
+    <description>Rust DAED Native Transparent Proxy for OPNsense</description>
+    <version>1.0.0</version>
+    <items>
+        <general>
+            <enabled type="BooleanField">
+                <Default>0</Default>
+                <Required>Y</Required>
+            </enabled>
+            <listen_addr type="OptionField">
+                <Default>127.0.0.1</Default>
+                <Required>Y</Required>
+                <OptionValues>
+                    <local value="127.0.0.1">仅本机回环 (127.0.0.1，推荐，经 OPNsense 反代)</local>
+                    <all value="0.0.0.0">全部地址 (0.0.0.0，允许局域网直连端口)</all>
+                </OptionValues>
+            </listen_addr>
+            <listen_port type="PortField">
+                <Default>2023</Default>
+                <Required>Y</Required>
+            </listen_port>
+            <lan_interfaces type="InterfaceField">
+                <Multiple>Y</Multiple>
+                <Default>lan</Default>
+                <Required>N</Required>
+            </lan_interfaces>
+            <bypass_mode type="OptionField">
+                <Default>geoip_cn</Default>
+                <Required>Y</Required>
+                <OptionValues>
+                    <geoip_cn>万兆内核直连旁路（私网 + 大陆 IP 走网卡线速，推荐）</geoip_cn>
+                    <private_only>全量精细分流（仅绕过私网，全外网进 DAED 嗅探）</private_only>
+                </OptionValues>
+            </bypass_mode>
+            <dns_hijack type="BooleanField">
+                <Default>1</Default>
+                <Required>Y</Required>
+            </dns_hijack>
+            <ipv6_proxy type="BooleanField">
+                <Default>0</Default>
+                <Required>Y</Required>
+            </ipv6_proxy>
+            <tun_mtu type="OptionField">
+                <Default>1500</Default>
+                <Required>Y</Required>
+                <OptionValues>
+                    <mtu1500 value="1500">1500（标准以太网 / 推荐）</mtu1500>
+                    <mtu4096 value="4096">4096（中巨帧加速）</mtu4096>
+                    <mtu9000 value="9000">9000（万兆 Jumbo Frame）</mtu9000>
+                </OptionValues>
+            </tun_mtu>
+            <disable_lan_lro type="BooleanField">
+                <Default>0</Default>
+                <Required>Y</Required>
+            </disable_lan_lro>
+            <include_sources type="CSVListField">
+                <Required>N</Required>
+            </include_sources>
+            <exclude_sources type="CSVListField">
+                <Required>N</Required>
+            </exclude_sources>
+            <extra_direct_cidrs type="CSVListField">
+                <Required>N</Required>
+            </extra_direct_cidrs>
+        </general>
+    </items>
+</model>

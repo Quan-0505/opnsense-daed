@@ -1,0 +1,20 @@
+# Compiled binaries and release artifacts (published via GitHub Releases, not Git history)
+daed-freebsd-amd64
+daed-web.tar.gz
+*.pkg
+*.tar.gz
+*.txz
+
+# Sensitive runtime databases, credentials and logs
+*.db
+*.db-wal
+*.db-shm
+secrets.json
+*.log
+*.pid
+
+# Python / OS caches
+__pycache__/
+*.pyc
+.DS_Store
+Thumbs.db

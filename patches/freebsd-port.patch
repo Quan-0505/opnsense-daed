@@ -1,0 +1,3081 @@
+diff --git a/Cargo.lock b/Cargo.lock
+index ce03b4e5..0fd65b99 100644
+--- a/Cargo.lock
++++ b/Cargo.lock
+@@ -152,7 +152,7 @@ checksum = "3c193744eaa31250fd29ceb101a85219ae3cc26ea595a2cdb848df5a866cf19e"
+ dependencies = [
+  "assert_matches",
+  "aya-obj",
+- "bitflags",
++ "bitflags 2.11.1",
+  "hashbrown 0.17.1",
+  "libc",
+  "log",
+@@ -248,7 +248,7 @@ version = "0.72.1"
+ source = "registry+https://github.com/rust-lang/crates.io-index"
+ checksum = "993776b509cfb49c750f11b8f07a46fa23e0a1386ffc01fb1e7d343efc387895"
+ dependencies = [
+- "bitflags",
++ "bitflags 2.11.1",
+  "cexpr",
+  "clang-sys",
+  "itertools",
+@@ -260,6 +260,12 @@ dependencies = [
+  "syn 2.0.117",
+ ]
+ 
++[[package]]
++name = "bitflags"
++version = "1.3.2"
++source = "registry+https://github.com/rust-lang/crates.io-index"
++checksum = "bef38d45163c2f1dde094a7dfd33ccf595c92905c8f8f4fdc18d06fb1037718a"
++
+ [[package]]
+ name = "bitflags"
+ version = "2.11.1"
+@@ -311,7 +317,7 @@ version = "5.6.0"
+ source = "registry+https://github.com/rust-lang/crates.io-index"
+ checksum = "78768ebbcd8b284d61c52e2058a4de72e61015aa2b41da2489b29a5211c7a2d5"
+ dependencies = [
+- "bitflags",
++ "bitflags 2.11.1",
+  "boring-sys 5.6.0",
+  "foreign-types",
+  "libc",
+@@ -362,6 +368,12 @@ version = "3.20.2"
+ source = "registry+https://github.com/rust-lang/crates.io-index"
+ checksum = "5d20789868f4b01b2f2caec9f5c4e0213b41e3e5702a50157d699ae31ced2fcb"
+ 
++[[package]]
++name = "byteorder"
++version = "1.5.1"
++source = "registry+https://github.com/rust-lang/crates.io-index"
++checksum = "34fb07aac3b9f547c7af8dc897dfe73c10847b6c71130c364bdd7891d979c816"
++
+ [[package]]
+ name = "bytes"
+ version = "1.11.1"
+@@ -1086,6 +1098,7 @@ dependencies = [
+  "regex",
+  "serde_json",
+  "sha2",
++ "smoltcp",
+  "tokio",
+  "tokio-boring",
+  "url",
+@@ -1327,6 +1340,46 @@ dependencies = [
+  "serde_json",
+ ]
+ 
++[[package]]
++name = "defmt"
++version = "0.3.101"
++source = "registry+https://github.com/rust-lang/crates.io-index"
++checksum = "4deef977660e373c458df605a913d4ab121db0ccd18d1ad6976dff7d37cddb53"
++dependencies = [
++ "defmt 1.2.0",
++]
++
++[[package]]
++name = "defmt"
++version = "1.2.0"
++source = "registry+https://github.com/rust-lang/crates.io-index"
++checksum = "e4a0795ac740cb54d7b3775c9c17345f6aaecf884c01733b39d6017738e0e3e1"
++dependencies = [
++ "bitflags 1.3.2",
++ "defmt-macros",
++]
++
++[[package]]
++name = "defmt-macros"
++version = "1.2.0"
++source = "registry+https://github.com/rust-lang/crates.io-index"
++checksum = "840bb056bd99c495c9188198a258ab787c79f306d864db3e6e8451442d6d8366"
++dependencies = [
++ "defmt-parser",
++ "proc-macro2",
++ "quote",
++ "syn 3.0.10",
++]
++
++[[package]]
++name = "defmt-parser"
++version = "1.1.0"
++source = "registry+https://github.com/rust-lang/crates.io-index"
++checksum = "71958f69fb2de856c5dd51ac9377e986ca1aa5919f931bf5395a807277f889a0"
++dependencies = [
++ "thiserror",
++]
++
+ [[package]]
+ name = "digest"
+ version = "0.10.7"
+@@ -1672,6 +1725,15 @@ dependencies = [
+  "tokio-util",
+ ]
+ 
++[[package]]
++name = "hash32"
++version = "0.3.1"
++source = "registry+https://github.com/rust-lang/crates.io-index"
++checksum = "47d60b12902ba28e2730cd37e95b8c9223af2808df9e902d4df49588d1470606"
++dependencies = [
++ "byteorder",
++]
++
+ [[package]]
+ name = "hashbrown"
+ version = "0.14.5"
+@@ -1711,6 +1773,16 @@ dependencies = [
+  "hashbrown 0.14.5",
+ ]
+ 
++[[package]]
++name = "heapless"
++version = "0.8.0"
++source = "registry+https://github.com/rust-lang/crates.io-index"
++checksum = "0bfb9eb618601c89945a70e254898da93b13be0388091d42117462b265bb3fad"
++dependencies = [
++ "hash32",
++ "stable_deref_trait",
++]
++
+ [[package]]
+ name = "hkdf"
+ version = "0.12.4"
+@@ -1966,6 +2038,12 @@ version = "0.1.2"
+ source = "registry+https://github.com/rust-lang/crates.io-index"
+ checksum = "112b39cec0b298b6c1999fee3e31427f74f676e4cb9879ed1a121b43661a4154"
+ 
++[[package]]
++name = "managed"
++version = "0.8.0"
++source = "registry+https://github.com/rust-lang/crates.io-index"
++checksum = "0ca88d725a0a943b096803bd34e73a4437208b6077654cc4ecb2947a5f91618d"
++
+ [[package]]
+ name = "md-5"
+ version = "0.10.6"
+@@ -2448,7 +2526,7 @@ version = "0.32.1"
+ source = "registry+https://github.com/rust-lang/crates.io-index"
+ checksum = "7753b721174eb8ff87a9a0e799e2d7bc3749323e773db92e0984debb00019d6e"
+ dependencies = [
+- "bitflags",
++ "bitflags 2.11.1",
+  "fallible-iterator",
+  "fallible-streaming-iterator",
+  "hashlink",
+@@ -2617,6 +2695,20 @@ version = "1.15.1"
+ source = "registry+https://github.com/rust-lang/crates.io-index"
+ checksum = "67b1b7a3b5fe4f1376887184045fcf45c69e92af734b7aaddc05fb777b6fbd03"
+ 
++[[package]]
++name = "smoltcp"
++version = "0.12.0"
++source = "registry+https://github.com/rust-lang/crates.io-index"
++checksum = "dad095989c1533c1c266d9b1e8d70a1329dd3723c3edac6d03bbd67e7bf6f4bb"
++dependencies = [
++ "bitflags 1.3.2",
++ "byteorder",
++ "cfg-if",
++ "defmt 0.3.101",
++ "heapless",
++ "managed",
++]
++
+ [[package]]
+ name = "socket2"
+ version = "0.6.3"
+@@ -2661,6 +2753,17 @@ dependencies = [
+  "unicode-ident",
+ ]
+ 
++[[package]]
++name = "syn"
++version = "3.0.10"
++source = "registry+https://github.com/rust-lang/crates.io-index"
++checksum = "4ae9ccbea3a7b0b09443036490c8f34a8b1b760fd345e5c0dae0aac718faea79"
++dependencies = [
++ "proc-macro2",
++ "quote",
++ "unicode-ident",
++]
++
+ [[package]]
+ name = "synstructure"
+ version = "0.13.2"
+diff --git a/crates/dae-daemon/src/daed_product/cli_commands/latency_probe_helper.rs b/crates/dae-daemon/src/daed_product/cli_commands/latency_probe_helper.rs
+index 1504c462..11f83888 100644
+--- a/crates/dae-daemon/src/daed_product/cli_commands/latency_probe_helper.rs
++++ b/crates/dae-daemon/src/daed_product/cli_commands/latency_probe_helper.rs
+@@ -32,17 +32,24 @@ fn set_latency_probe_helper_task_comm() -> io::Result<()> {
+     let task_name =
+         std::ffi::CString::new(crate::production_runtime_owner::RESIDENT_MANUAL_PROBE_TASK_NAME)
+             .map_err(|error| io::Error::new(io::ErrorKind::InvalidInput, error))?;
+-    let status = unsafe {
+-        libc::prctl(
+-            libc::PR_SET_NAME,
+-            task_name.as_ptr() as libc::c_ulong,
+-            0,
+-            0,
+-            0,
+-        )
+-    };
+-    if status != 0 {
+-        return Err(io::Error::last_os_error());
++    #[cfg(target_os = "linux")]
++    {
++        let status = unsafe {
++            libc::prctl(
++                libc::PR_SET_NAME,
++                task_name.as_ptr() as libc::c_ulong,
++                0,
++                0,
++                0,
++            )
++        };
++        if status != 0 {
++            return Err(io::Error::last_os_error());
++        }
++    }
++    #[cfg(not(target_os = "linux"))]
++    {
++        let _ = task_name;
+     }
+     Ok(())
+ }
+diff --git a/crates/dae-daemon/src/daed_product/geodata/helper/command.rs b/crates/dae-daemon/src/daed_product/geodata/helper/command.rs
+index 6270ea25..282ff8f3 100644
+--- a/crates/dae-daemon/src/daed_product/geodata/helper/command.rs
++++ b/crates/dae-daemon/src/daed_product/geodata/helper/command.rs
+@@ -55,17 +55,24 @@ pub(in crate::daed_product) fn run_geodata_prepare_helper_command(
+ fn set_geodata_prepare_helper_task_comm() -> io::Result<()> {
+     let task_name = std::ffi::CString::new(GEODATA_PREPARE_HELPER_TASK_NAME)
+         .map_err(|error| io::Error::new(io::ErrorKind::InvalidInput, error))?;
+-    let status = unsafe {
+-        libc::prctl(
+-            libc::PR_SET_NAME,
+-            task_name.as_ptr() as libc::c_ulong,
+-            0,
+-            0,
+-            0,
+-        )
+-    };
+-    if status != 0 {
+-        return Err(io::Error::last_os_error());
++    #[cfg(target_os = "linux")]
++    {
++        let status = unsafe {
++            libc::prctl(
++                libc::PR_SET_NAME,
++                task_name.as_ptr() as libc::c_ulong,
++                0,
++                0,
++                0,
++            )
++        };
++        if status != 0 {
++            return Err(io::Error::last_os_error());
++        }
++    }
++    #[cfg(not(target_os = "linux"))]
++    {
++        let _ = task_name;
+     }
+     Ok(())
+ }
+diff --git a/crates/dae-daemon/src/daed_product/local_control.rs b/crates/dae-daemon/src/daed_product/local_control.rs
+index 737e243b..e8d232e7 100644
+--- a/crates/dae-daemon/src/daed_product/local_control.rs
++++ b/crates/dae-daemon/src/daed_product/local_control.rs
+@@ -370,21 +370,40 @@ fn ensure_local_control_peer_is_root(stream: &UnixStream) -> io::Result<()> {
+ }
+ 
+ fn local_control_peer_uid(stream: &UnixStream) -> io::Result<u32> {
+-    let mut credentials = unsafe { std::mem::zeroed::<libc::ucred>() };
+-    let mut length = std::mem::size_of::<libc::ucred>() as libc::socklen_t;
+-    let status = unsafe {
+-        libc::getsockopt(
+-            stream.as_raw_fd(),
+-            libc::SOL_SOCKET,
+-            libc::SO_PEERCRED,
+-            &mut credentials as *mut _ as *mut libc::c_void,
+-            &mut length,
+-        )
+-    };
+-    if status == 0 {
+-        Ok(credentials.uid)
+-    } else {
+-        Err(io::Error::last_os_error())
++    #[cfg(target_os = "linux")]
++    {
++        let mut credentials = unsafe { std::mem::zeroed::<libc::ucred>() };
++        let mut length = std::mem::size_of::<libc::ucred>() as libc::socklen_t;
++        let status = unsafe {
++            libc::getsockopt(
++                stream.as_raw_fd(),
++                libc::SOL_SOCKET,
++                libc::SO_PEERCRED,
++                &mut credentials as *mut _ as *mut libc::c_void,
++                &mut length,
++            )
++        };
++        if status == 0 {
++            Ok(credentials.uid)
++        } else {
++            Err(io::Error::last_os_error())
++        }
++    }
++    #[cfg(target_os = "freebsd")]
++    {
++        let mut euid: libc::uid_t = 0;
++        let mut egid: libc::gid_t = 0;
++        let status = unsafe { libc::getpeereid(stream.as_raw_fd(), &mut euid, &mut egid) };
++        if status == 0 {
++            Ok(euid)
++        } else {
++            Err(io::Error::last_os_error())
++        }
++    }
++    #[cfg(not(any(target_os = "linux", target_os = "freebsd")))]
++    {
++        let _ = stream;
++        Err(io::Error::new(io::ErrorKind::Unsupported, "peer credential check unsupported"))
+     }
+ }
+ 
+diff --git a/crates/dae-daemon/src/daed_product/nodes_subscriptions_groups/subscription_refresh/helper/command.rs b/crates/dae-daemon/src/daed_product/nodes_subscriptions_groups/subscription_refresh/helper/command.rs
+index 2144d560..43b1ee08 100644
+--- a/crates/dae-daemon/src/daed_product/nodes_subscriptions_groups/subscription_refresh/helper/command.rs
++++ b/crates/dae-daemon/src/daed_product/nodes_subscriptions_groups/subscription_refresh/helper/command.rs
+@@ -56,17 +56,24 @@ pub(in crate::daed_product) fn run_subscription_prepare_helper_command(
+ fn set_subscription_prepare_helper_task_comm() -> io::Result<()> {
+     let task_name = std::ffi::CString::new(SUBSCRIPTION_PREPARE_HELPER_TASK_NAME)
+         .map_err(|error| io::Error::new(io::ErrorKind::InvalidInput, error))?;
+-    let status = unsafe {
+-        libc::prctl(
+-            libc::PR_SET_NAME,
+-            task_name.as_ptr() as libc::c_ulong,
+-            0,
+-            0,
+-            0,
+-        )
+-    };
+-    if status != 0 {
+-        return Err(io::Error::last_os_error());
++    #[cfg(target_os = "linux")]
++    {
++        let status = unsafe {
++            libc::prctl(
++                libc::PR_SET_NAME,
++                task_name.as_ptr() as libc::c_ulong,
++                0,
++                0,
++                0,
++            )
++        };
++        if status != 0 {
++            return Err(io::Error::last_os_error());
++        }
++    }
++    #[cfg(not(target_os = "linux"))]
++    {
++        let _ = task_name;
+     }
+     Ok(())
+ }
+diff --git a/crates/dae-daemon/src/production_runtime_owner/host_ops.rs b/crates/dae-daemon/src/production_runtime_owner/host_ops.rs
+index cf0f3f14..b2517ace 100644
+--- a/crates/dae-daemon/src/production_runtime_owner/host_ops.rs
++++ b/crates/dae-daemon/src/production_runtime_owner/host_ops.rs
+@@ -343,13 +343,21 @@ fn run_output_with_timeout(spec: &HostOpSpec, timeout: Duration) -> HostCommandO
+ }
+ 
+ fn child_exit_notification(child: &std::process::Child) -> Option<OwnedFd> {
+-    // SAFETY: pidfd_open takes a process ID and flags, with no pointer arguments.
+-    let descriptor = unsafe { libc::syscall(libc::SYS_pidfd_open, child.id(), 0_u32) };
+-    if descriptor < 0 {
+-        return None;
++    #[cfg(target_os = "linux")]
++    {
++        // SAFETY: pidfd_open takes a process ID and flags, with no pointer arguments.
++        let descriptor = unsafe { libc::syscall(libc::SYS_pidfd_open, child.id(), 0_u32) };
++        if descriptor < 0 {
++            return None;
++        }
++        // SAFETY: pidfd_open returned a new owned descriptor with close-on-exec set.
++        Some(unsafe { OwnedFd::from_raw_fd(descriptor as libc::c_int) })
++    }
++    #[cfg(not(target_os = "linux"))]
++    {
++        let _ = child;
++        None
+     }
+-    // SAFETY: pidfd_open returned a new owned descriptor with close-on-exec set.
+-    Some(unsafe { OwnedFd::from_raw_fd(descriptor as libc::c_int) })
+ }
+ 
+ fn wait_for_child_notification(notification: Option<&OwnedFd>, remaining: Duration) {
+diff --git a/crates/dae-daemon/src/production_runtime_owner/resident/binding_registry/observe.rs b/crates/dae-daemon/src/production_runtime_owner/resident/binding_registry/observe.rs
+index 1d6cea9e..647e945c 100644
+--- a/crates/dae-daemon/src/production_runtime_owner/resident/binding_registry/observe.rs
++++ b/crates/dae-daemon/src/production_runtime_owner/resident/binding_registry/observe.rs
+@@ -1,11 +1,13 @@
+-use super::*;
++#[cfg(feature = "native-ebpf")]
++mod imp_ebpf {
++use super::super::*;
+ use std::collections::{BTreeMap, BTreeSet};
+ 
+-pub(super) fn active_postflight(registry: &ResidentDatapathBindingRegistry) -> Value {
++pub(in super::super) fn active_postflight(registry: &ResidentDatapathBindingRegistry) -> Value {
+     postflight(registry, true)
+ }
+ 
+-pub(super) fn cleanup_postflight(registry: &ResidentDatapathBindingRegistry) -> Value {
++pub(in super::super) fn cleanup_postflight(registry: &ResidentDatapathBindingRegistry) -> Value {
+     postflight(registry, false)
+ }
+ 
+@@ -176,7 +178,7 @@ fn observe_tc_netlink_binding(binding: &ResidentTcBinding, expected_present: boo
+     tc_netlink_observation(binding, expected_present, ifindex, observed)
+ }
+ 
+-pub(super) fn tc_netlink_observation(
++pub(in super::super) fn tc_netlink_observation(
+     binding: &ResidentTcBinding,
+     expected_present: bool,
+     ifindex: u32,
+@@ -280,7 +282,7 @@ fn tc_target(binding: &ResidentTcBinding) -> dae_ebpf_support::TcAttachTarget {
+     }
+ }
+ 
+-pub(super) fn tcx_requested_order_matches(
++pub(in super::super) fn tcx_requested_order_matches(
+     binding: &ResidentTcBinding,
+     position: usize,
+     len: usize,
+@@ -292,7 +294,7 @@ pub(super) fn tcx_requested_order_matches(
+     }
+ }
+ 
+-pub(super) fn tcx_anchor_matches(
++pub(in super::super) fn tcx_anchor_matches(
+     binding: &ResidentTcBinding,
+     position: usize,
+     order: &[u32],
+@@ -313,14 +315,14 @@ pub(super) fn tcx_anchor_matches(
+     }
+ }
+ 
+-pub(super) fn tc_identity_matches_binding(
++pub(in super::super) fn tc_identity_matches_binding(
+     filter: Option<&(u32, String)>,
+     binding: &ResidentTcBinding,
+ ) -> bool {
+     filter.is_some_and(|(id, tag)| *id == binding.program_id && tag == &binding.program_tag)
+ }
+ 
+-pub(super) fn ordered_subsequence(expected: &[u32], observed: &[u32]) -> bool {
++pub(in super::super) fn ordered_subsequence(expected: &[u32], observed: &[u32]) -> bool {
+     let mut expected = expected.iter();
+     let mut next = expected.next();
+     for id in observed {
+@@ -355,3 +357,33 @@ const fn expected_state(expected_present: bool) -> &'static str {
+         "detached"
+     }
+ }
++
++}
++#[cfg(feature = "native-ebpf")]
++pub(super) use imp_ebpf::{active_postflight, cleanup_postflight};
++
++#[cfg(not(feature = "native-ebpf"))]
++pub(super) fn active_postflight(registry: &super::ResidentDatapathBindingRegistry) -> serde_json::Value {
++    serde_json::json!({
++        "schemaVersion": 1,
++        "status": "pass",
++        "generation": registry.generation,
++        "expectedState": "present",
++        "skipped": true,
++        "reason": "native-ebpf disabled on this platform",
++        "checks": [],
++    })
++}
++
++#[cfg(not(feature = "native-ebpf"))]
++pub(super) fn cleanup_postflight(registry: &super::ResidentDatapathBindingRegistry) -> serde_json::Value {
++    serde_json::json!({
++        "schemaVersion": 1,
++        "status": "pass",
++        "generation": registry.generation,
++        "expectedState": "absent",
++        "skipped": true,
++        "reason": "native-ebpf disabled on this platform",
++        "checks": [],
++    })
++}
+diff --git a/crates/dae-daemon/src/production_runtime_owner/resident/candidate_preflight.rs b/crates/dae-daemon/src/production_runtime_owner/resident/candidate_preflight.rs
+index 548db4ec..e2443513 100644
+--- a/crates/dae-daemon/src/production_runtime_owner/resident/candidate_preflight.rs
++++ b/crates/dae-daemon/src/production_runtime_owner/resident/candidate_preflight.rs
+@@ -3,6 +3,21 @@ use super::start_entry::{resident_runtime_artifact_dir, resident_runtime_options
+ use super::*;
+ 
+ pub(crate) fn preflight_resident_runtime_candidate(config: &Config) -> Result<Value, String> {
++    #[cfg(target_os = "freebsd")]
++    {
++        let _ = config;
++        let tun_accessible = Path::new("/dev/tun").exists();
++        if !tun_accessible {
++            return Err("FreeBSD /dev/tun device is unavailable".to_owned());
++        }
++        return Ok(json!({
++            "status": "pass",
++            "backend": "freebsd-tun-smoltcp",
++            "checks": [
++                {"name": "freebsd-tun-device", "status": "pass", "path": "/dev/tun"}
++            ],
++        }));
++    }
+     let artifact_dir = resident_runtime_artifact_dir(std::process::id());
+     let options = resident_runtime_options(config, Vec::<PathBuf>::new(), &artifact_dir)?;
+     let lan_ifaces = configured_lan_ifaces(config);
+diff --git a/crates/dae-daemon/src/production_runtime_owner/resident/interface_monitor/network_state/ipv4_addresses.rs b/crates/dae-daemon/src/production_runtime_owner/resident/interface_monitor/network_state/ipv4_addresses.rs
+index b70e23aa..526bf259 100644
+--- a/crates/dae-daemon/src/production_runtime_owner/resident/interface_monitor/network_state/ipv4_addresses.rs
++++ b/crates/dae-daemon/src/production_runtime_owner/resident/interface_monitor/network_state/ipv4_addresses.rs
+@@ -44,9 +44,11 @@ pub(super) fn ipv4_interface_addresses(
+                     .map(ipv4_prefix_len)
+                     .unwrap_or_default();
+                 let peer = if entry.ifa_flags & libc::IFF_POINTOPOINT as u32 != 0 {
+-                    // SAFETY: Linux exposes the point-to-point destination in
+-                    // ifa_ifu; the helper validates its address family.
+-                    unsafe { ipv4_from_sockaddr(entry.ifa_ifu) }.map(IpAddr::V4)
++                    #[cfg(target_os = "linux")]
++                    let dst_ptr = entry.ifa_ifu;
++                    #[cfg(not(target_os = "linux"))]
++                    let dst_ptr = entry.ifa_dstaddr;
++                    unsafe { ipv4_from_sockaddr(dst_ptr) }.map(IpAddr::V4)
+                 } else {
+                     None
+                 };
+diff --git a/crates/dae-daemon/src/production_runtime_owner/resident/interface_monitor/network_state/procfs.rs b/crates/dae-daemon/src/production_runtime_owner/resident/interface_monitor/network_state/procfs.rs
+index a9e3018f..be13c953 100644
+--- a/crates/dae-daemon/src/production_runtime_owner/resident/interface_monitor/network_state/procfs.rs
++++ b/crates/dae-daemon/src/production_runtime_owner/resident/interface_monitor/network_state/procfs.rs
+@@ -6,8 +6,11 @@ use std::path::Path;
+ 
+ use super::{DefaultRouteFingerprint, InterfaceAddressFingerprint, NetworkFamily};
+ 
++#[cfg(target_os = "linux")]
+ const IPV6_ADDRESS_UNSTABLE_FLAGS: u32 =
+     libc::IFA_F_TEMPORARY | libc::IFA_F_DADFAILED | libc::IFA_F_DEPRECATED | libc::IFA_F_TENTATIVE;
++#[cfg(not(target_os = "linux"))]
++const IPV6_ADDRESS_UNSTABLE_FLAGS: u32 = 0x01 | 0x08 | 0x20 | 0x40;
+ 
+ pub(super) fn read_optional_proc_file(path: &Path) -> io::Result<String> {
+     match fs::read_to_string(path) {
+diff --git a/crates/dae-daemon/src/production_runtime_owner/resident/runtime_handle.rs b/crates/dae-daemon/src/production_runtime_owner/resident/runtime_handle.rs
+index 463c2deb..36d39fbd 100644
+--- a/crates/dae-daemon/src/production_runtime_owner/resident/runtime_handle.rs
++++ b/crates/dae-daemon/src/production_runtime_owner/resident/runtime_handle.rs
+@@ -61,6 +61,8 @@ impl ResidentProductionRuntime {
+             geodata: _,
+             dataplane: prepared,
+         } = prepared;
++        #[cfg(target_os = "freebsd")]
++        let _ = dae_resident_dataplane::facade::sync_pf_direct_table(config.as_ref());
+         self.dataplane
+             .as_mut()
+             .ok_or_else(|| "resident dataplane is not active".to_owned())?
+@@ -189,10 +191,64 @@ impl ResidentProductionRuntime {
+         {
+             return report.clone();
+         }
++        #[cfg_attr(target_os = "freebsd", allow(unused_variables))]
+         let attempt_step_start = self.cleanup_steps.len();
+         let started = Instant::now();
+         let mut phase_timings = Vec::new();
+ 
++        #[cfg(target_os = "freebsd")]
++        {
++            let phase_started = Instant::now();
++            if let Some(dataplane) = self.dataplane.as_mut() {
++                dataplane.quiesce_workloads();
++                push_cleanup_phase_timing(
++                    &mut phase_timings,
++                    "dataplane_workload_quiesce",
++                    "pass",
++                    phase_started.elapsed(),
++                );
++            } else {
++                push_cleanup_phase_timing(
++                    &mut phase_timings,
++                    "dataplane_workload_quiesce",
++                    "skipped",
++                    phase_started.elapsed(),
++                );
++            }
++
++            let phase_started = Instant::now();
++            dae_resident_dataplane::facade::stop_freebsd_tun_engine();
++            self.cleanup_steps.push(json!({
++                "name": "stop-freebsd-tun-and-clear-pf",
++                "status": "pass",
++            }));
++            push_cleanup_phase_timing(
++                &mut phase_timings,
++                "freebsd_tun_shutdown",
++                "pass",
++                phase_started.elapsed(),
++            );
++
++            let elapsed_ns = started.elapsed().as_nanos().min(u128::from(u64::MAX)) as u64;
++            let report = json!({
++                "status": "pass",
++                "backend": "freebsd-tun-smoltcp",
++                "binding_cleanup_postflight": { "status": "pass", "backend": "freebsd-tun-smoltcp" },
++                "after_map_ids": [],
++                "loaded_map_cleaned": true,
++                "leftovers_after_cleanup": [],
++                "sys_fs_bpf_dae_mutated": false,
++                "cleanup_command_timed_out": false,
++                "phaseTimings": phase_timings,
++                "elapsedNs": elapsed_ns,
++                "elapsedMs": elapsed_ns / 1_000_000,
++            });
++            self.reload_conflict_cleanup = Some(report.clone());
++            return report;
++        }
++
++        #[cfg(not(target_os = "freebsd"))]
++        let _ = attempt_step_start;
+         let phase_started = Instant::now();
+         if let Some(monitor) = self.interface_monitor.as_mut() {
+             monitor.shutdown(&mut self.cleanup_steps);
+diff --git a/crates/dae-daemon/src/production_runtime_owner/resident/start_entry.rs b/crates/dae-daemon/src/production_runtime_owner/resident/start_entry.rs
+index 9a748e1a..768aa1e3 100644
+--- a/crates/dae-daemon/src/production_runtime_owner/resident/start_entry.rs
++++ b/crates/dae-daemon/src/production_runtime_owner/resident/start_entry.rs
+@@ -41,14 +41,25 @@ pub(crate) fn start_prepared_resident_production_runtime(
+         )
+     })?;
+ 
++    let start_file = artifact_dir.join("resident-production-runtime-start.json");
++    let cleanup_file = artifact_dir.join("resident-production-runtime-cleanup.json");
++    #[cfg(target_os = "freebsd")]
++    {
++        return start_freebsd_resident_runtime(
++            prepared,
++            artifact_dir,
++            start_file,
++            cleanup_file,
++            latency_seed,
++            dns_reload_snapshot,
++        );
++    }
++
+     let options = resident_runtime_options(
+         &prepared.config,
+         prepared.geodata_asset_dirs.clone(),
+         &artifact_dir,
+     )?;
+-
+-    let start_file = artifact_dir.join("resident-production-runtime-start.json");
+-    let cleanup_file = artifact_dir.join("resident-production-runtime-cleanup.json");
+     let lan_ifaces = configured_lan_ifaces(&prepared.config);
+     let wan_ifaces = configured_wan_ifaces(&prepared.config)?;
+     let ResidentPreparedGeneration {
+@@ -174,3 +185,112 @@ mod tests {
+         );
+     }
+ }
++
++#[cfg(target_os = "freebsd")]
++fn start_freebsd_resident_runtime(
++    prepared: ResidentPreparedGeneration,
++    artifact_dir: PathBuf,
++    start_file: PathBuf,
++    cleanup_file: PathBuf,
++    latency_seed: &[Value],
++    dns_reload_snapshot: Option<ResidentDnsReloadSnapshot>,
++) -> Result<ResidentProductionRuntime, String> {
++    use dae_resident_dataplane::facade::{
++        ResidentDataplaneFreeBsdStartContext, apply_opnsense_pf_anchor,
++        start_freebsd_tun_engine, start_resident_dataplane_workers_freebsd,
++        stop_freebsd_tun_engine,
++    };
++
++    let runtime_generation = next_resident_runtime_generation();
++    let lan_ifaces = configured_lan_ifaces(&prepared.config);
++    let ResidentPreparedGeneration {
++        config,
++        geodata_asset_dirs: _,
++        geodata: _,
++        dataplane: prepared_dataplane,
++    } = prepared;
++
++    let started_tun = start_freebsd_tun_engine(config.as_ref())?;
++    let (dataplane_report, dataplane_runtime) =
++        start_resident_dataplane_workers_freebsd(ResidentDataplaneFreeBsdStartContext {
++            tcp_listener: started_tun.tcp_listener,
++            udp_socket: started_tun.udp_socket,
++            reload_generation: runtime_generation,
++            config: config.as_ref(),
++            config_owner: Arc::clone(&config),
++            artifact_dir: &artifact_dir,
++            prepared: prepared_dataplane,
++            latency_seed,
++            dns_reload_snapshot: dns_reload_snapshot.as_ref(),
++        });
++
++    let Some(dataplane) = dataplane_runtime else {
++        stop_freebsd_tun_engine();
++        return Err(format!(
++            "FreeBSD resident dataplane failed to start: {}",
++            dataplane_report
++        ));
++    };
++
++    let start_report = Arc::new(json!({
++        "status": "pass",
++        "backend": "freebsd-tun-smoltcp",
++        "attachBackend": "FreeBSD TUN",
++        "netnsLinkMode": "PF Bypass",
++        "resident_interface_backend_policy": {
++            "effective_backend": "FreeBSD TUN",
++        },
++        "topology_values": {
++            "requested_netns_link_mode": "PF Bypass",
++        },
++        "tunInterface": started_tun.ifname,
++        "bridgeListenAddr": started_tun.bridge_listen_addr.to_string(),
++        "pfDirectSync": started_tun.pf_sync,
++        "resident_dataplane": dataplane_report,
++        "startupEvidence": {
++            "status": "pass",
++            "backend": "freebsd-tun-smoltcp",
++            "tunInterface": started_tun.ifname,
++        },
++    }));
++    let _ = fs::write(
++        &start_file,
++        serde_json::to_string_pretty(start_report.as_ref()).unwrap_or_default(),
++    );
++
++    // 无论通过 rc.d 启动还是 DaedNext 内部开关开启，数据面就绪后自动同步 OPNsense PF 锚点
++    apply_opnsense_pf_anchor();
++
++    let binding_registry = ResidentDatapathBindingRegistry::empty(runtime_generation);
++    let binding_registry_snapshot = Arc::new(binding_registry.to_value());
++    let native_runtime = NativeEbpfRuntimeState::new();
++    let read_handle = Arc::new(ResidentProductionRuntimeReadHandle::new(
++        runtime_generation,
++        Arc::clone(&start_report),
++        Arc::clone(&binding_registry_snapshot),
++        native_runtime.metrics_read_handle(),
++        Some(dataplane.read_handle()),
++        None,
++    ));
++
++    Ok(ResidentProductionRuntime {
++        runtime_generation,
++        binding_registry,
++        read_handle,
++        live_handoff: None,
++        native_runtime,
++        dataplane: Some(dataplane),
++        interface_monitor: None,
++        lan_ifaces,
++        native_lan_ifaces: Vec::new(),
++        native_backend_requested: false,
++        cleanup_steps: Vec::new(),
++        discovered_map_id: None,
++        discovered_routing_map_ids: Vec::new(),
++        before_pin_snapshot: Vec::new(),
++        cleanup_file,
++        start_evidence_writer: None,
++        reload_conflict_cleanup: None,
++        cleaned: false,
++    })
++}
+diff --git a/crates/dae-daemon/src/production_runtime_owner/resident_interfaces.rs b/crates/dae-daemon/src/production_runtime_owner/resident_interfaces.rs
+index 74ad9a16..904d942f 100644
+--- a/crates/dae-daemon/src/production_runtime_owner/resident_interfaces.rs
++++ b/crates/dae-daemon/src/production_runtime_owner/resident_interfaces.rs
+@@ -105,6 +105,18 @@ pub(crate) fn validate_resident_runtime_interfaces(
+     wan_ifaces: &[String],
+     prefix: &str,
+ ) -> Result<(), String> {
++    #[cfg(target_os = "freebsd")]
++    {
++        let _ = lan_ifaces;
++        for iface in wan_ifaces {
++            if let Ok(cname) = std::ffi::CString::new(iface.as_str()) {
++                if unsafe { libc::if_nametoindex(cname.as_ptr()) } == 0 {
++                    return Err(format!("{prefix}: FreeBSD WAN interface not found: {iface}"));
++                }
++            }
++        }
++        return Ok(());
++    }
+     let blockers = resident_interface_validation_checks(lan_ifaces, wan_ifaces)
+         .into_iter()
+         .filter(|check| check["status"].as_str() != Some("pass"))
+@@ -126,7 +138,16 @@ fn iface_sysfs_path(sys_class_net: &Path, iface: &str) -> PathBuf {
+ }
+ 
+ fn iface_exists_in_sysfs(iface: &str) -> bool {
+-    iface_exists_in_sysfs_root(sys_class_net_path(), iface)
++    #[cfg(target_os = "freebsd")]
++    {
++        std::ffi::CString::new(iface)
++            .ok()
++            .is_some_and(|c| unsafe { libc::if_nametoindex(c.as_ptr()) } != 0)
++    }
++    #[cfg(not(target_os = "freebsd"))]
++    {
++        iface_exists_in_sysfs_root(sys_class_net_path(), iface)
++    }
+ }
+ 
+ pub(super) fn iface_exists_in_sysfs_root(sys_class_net: &Path, iface: &str) -> bool {
+diff --git a/crates/dae-daemon/src/production_runtime_owner/resident_routing/lpm_batch.rs b/crates/dae-daemon/src/production_runtime_owner/resident_routing/lpm_batch.rs
+index 09f52aa8..d6ad3336 100644
+--- a/crates/dae-daemon/src/production_runtime_owner/resident_routing/lpm_batch.rs
++++ b/crates/dae-daemon/src/production_runtime_owner/resident_routing/lpm_batch.rs
+@@ -32,7 +32,13 @@ pub(super) fn update_lpm_batch(
+     };
+     // SAFETY: both contiguous arrays outlive the syscall; the validated map
+     // uses exactly 20-byte keys and 4-byte values. The kernel updates count.
++    #[cfg(target_os = "linux")]
+     let result = unsafe { libc::syscall(libc::SYS_bpf, 26_u32, &mut attr, size_of::<BatchAttr>()) };
++    #[cfg(not(target_os = "linux"))]
++    let result: libc::c_long = {
++        let _ = &mut attr;
++        return Err(io::Error::new(io::ErrorKind::Unsupported, "Linux BPF batch update requires Linux"));
++    };
+     if result < 0 {
+         return Err(io::Error::last_os_error());
+     }
+diff --git a/crates/dae-daemon/src/production_runtime_owner/resident_routing/maps.rs b/crates/dae-daemon/src/production_runtime_owner/resident_routing/maps.rs
+index 90ca79ac..84b718c2 100644
+--- a/crates/dae-daemon/src/production_runtime_owner/resident_routing/maps.rs
++++ b/crates/dae-daemon/src/production_runtime_owner/resident_routing/maps.rs
+@@ -364,6 +364,7 @@ fn create_bpf_map(spec: CreateBpfMapSpec) -> io::Result<OwnedFd> {
+     attr.map_name[..copy_len].copy_from_slice(&name[..copy_len]);
+     // SAFETY: attr points to a repr(C) BPF_MAP_CREATE attribute block whose
+     // fields are initialized above and the kernel copies it during syscall.
++    #[cfg(target_os = "linux")]
+     let fd = unsafe {
+         libc::syscall(
+             libc::SYS_bpf,
+@@ -372,6 +373,11 @@ fn create_bpf_map(spec: CreateBpfMapSpec) -> io::Result<OwnedFd> {
+             size_of::<BpfMapCreateAttr>(),
+         )
+     };
++    #[cfg(not(target_os = "linux"))]
++    let fd: libc::c_long = {
++        let _ = (&attr, BPF_MAP_CREATE);
++        return Err(io::Error::new(io::ErrorKind::Unsupported, "Linux BPF map create requires Linux"));
++    };
+     if fd < 0 {
+         return Err(io::Error::last_os_error());
+     }
+diff --git a/crates/dae-daemon/src/production_runtime_owner/topology_netlink.rs b/crates/dae-daemon/src/production_runtime_owner/topology_netlink.rs
+index d67b672c..08a219fe 100644
+--- a/crates/dae-daemon/src/production_runtime_owner/topology_netlink.rs
++++ b/crates/dae-daemon/src/production_runtime_owner/topology_netlink.rs
+@@ -1,3 +1,5 @@
++#[cfg(target_os = "linux")]
++mod imp_linux {
+ use std::ffi::CString;
+ use std::fs::File;
+ use std::io;
+@@ -28,7 +30,7 @@ const NETNSA_FD: u16 = 3;
+ const RTM_NEWNSID: u16 = 88;
+ const RTM_GETNSID: u16 = 90;
+ 
+-pub(super) fn step(
++pub(in super::super) fn step(
+     steps: &mut Vec<Value>,
+     name: &str,
+     operation: impl FnOnce() -> io::Result<Value>,
+@@ -47,7 +49,7 @@ pub(super) fn step(
+     report
+ }
+ 
+-pub(super) fn create_pair(host: &str, peer: &str, netkit: bool, no_scrub: bool) -> io::Result<()> {
++pub(in super::super) fn create_pair(host: &str, peer: &str, netkit: bool, no_scrub: bool) -> io::Result<()> {
+     let mut peer_info = link_header(0, false);
+     attr(&mut peer_info, IFLA_IFNAME, &name_bytes(peer)?);
+ 
+@@ -74,7 +76,7 @@ pub(super) fn create_pair(host: &str, peer: &str, netkit: bool, no_scrub: bool)
+ }
+ 
+ // Named network namespaces are namespace files mounted under /run/netns.
+-pub(super) fn create_namespace(name: &str) -> io::Result<()> {
++pub(in super::super) fn create_namespace(name: &str) -> io::Result<()> {
+     let directory = Path::new("/run/netns");
+     std::fs::create_dir_all(directory)?;
+     let path = directory.join(name);
+@@ -109,7 +111,7 @@ pub(super) fn create_namespace(name: &str) -> io::Result<()> {
+     result
+ }
+ 
+-pub(super) fn delete_namespace(name: &str) -> io::Result<()> {
++pub(in super::super) fn delete_namespace(name: &str) -> io::Result<()> {
+     let path = Path::new("/run/netns").join(name);
+     let target = CString::new(path.as_os_str().as_bytes())?;
+     if unsafe { libc::umount2(target.as_ptr(), libc::MNT_DETACH) } != 0 {
+@@ -126,7 +128,7 @@ pub(super) fn delete_namespace(name: &str) -> io::Result<()> {
+     }
+ }
+ 
+-pub(super) fn add_address(name: &str, address: IpAddr) -> io::Result<()> {
++pub(in super::super) fn add_address(name: &str, address: IpAddr) -> io::Result<()> {
+     with_ip_bytes(address, |family, octets| {
+         let mut payload = vec![family, octets.len() as u8 * 8, 0, libc::RT_SCOPE_UNIVERSE];
+         payload.extend_from_slice(&ifindex(name)?.to_ne_bytes());
+@@ -137,7 +139,7 @@ pub(super) fn add_address(name: &str, address: IpAddr) -> io::Result<()> {
+     })
+ }
+ 
+-pub(super) fn add_mark_rule(family: u8, mark: u32, table: u32) -> io::Result<()> {
++pub(in super::super) fn add_mark_rule(family: u8, mark: u32, table: u32) -> io::Result<()> {
+     // fib_rule_hdr followed by FRA_FWMARK (10), FRA_TABLE (15), FRA_FWMASK (16).
+     let mut payload = [0; 12].to_vec();
+     payload[0] = family;
+@@ -149,7 +151,7 @@ pub(super) fn add_mark_rule(family: u8, mark: u32, table: u32) -> io::Result<()>
+     Ok(())
+ }
+ 
+-pub(super) fn add_route(
++pub(in super::super) fn add_route(
+     name: &str,
+     address: IpAddr,
+     local_table: Option<u32>,
+@@ -201,7 +203,7 @@ pub(super) fn add_route(
+     })
+ }
+ 
+-pub(super) fn replace_permanent_neighbor(
++pub(in super::super) fn replace_permanent_neighbor(
+     name: &str,
+     address: IpAddr,
+     mac: [u8; 6],
+@@ -225,11 +227,11 @@ fn with_ip_bytes<T>(address: IpAddr, operation: impl FnOnce(u8, &[u8]) -> T) ->
+     }
+ }
+ 
+-pub(super) fn open_namespace(name: &str) -> io::Result<File> {
++pub(in super::super) fn open_namespace(name: &str) -> io::Result<File> {
+     File::open(Path::new("/run/netns").join(name))
+ }
+ 
+-pub(super) fn assign_namespace_id(namespace: &File) -> io::Result<u32> {
++pub(in super::super) fn assign_namespace_id(namespace: &File) -> io::Result<u32> {
+     let mut payload = vec![0; 4];
+     attr(
+         &mut payload,
+@@ -250,7 +252,7 @@ pub(super) fn assign_namespace_id(namespace: &File) -> io::Result<u32> {
+     u32::try_from(id).map_err(|_| malformed())
+ }
+ 
+-pub(super) fn move_link(name: &str, namespace: &File) -> io::Result<()> {
++pub(in super::super) fn move_link(name: &str, namespace: &File) -> io::Result<()> {
+     let mut payload = link_header(ifindex(name)?, false);
+     attr(
+         &mut payload,
+@@ -261,7 +263,7 @@ pub(super) fn move_link(name: &str, namespace: &File) -> io::Result<()> {
+     Ok(())
+ }
+ 
+-pub(super) fn bring_up(name: &str, namespace: Option<&File>) -> io::Result<()> {
++pub(in super::super) fn bring_up(name: &str, namespace: Option<&File>) -> io::Result<()> {
+     in_namespace(namespace, || {
+         request(
+             libc::RTM_NEWLINK,
+@@ -273,7 +275,7 @@ pub(super) fn bring_up(name: &str, namespace: Option<&File>) -> io::Result<()> {
+     })
+ }
+ 
+-pub(super) fn delete_link(name: &str) -> io::Result<()> {
++pub(in super::super) fn delete_link(name: &str) -> io::Result<()> {
+     match ifindex(name) {
+         Ok(index) => {
+             request(libc::RTM_DELLINK, 0, &link_header(index, false), None)?;
+@@ -285,13 +287,13 @@ pub(super) fn delete_link(name: &str) -> io::Result<()> {
+ }
+ 
+ #[derive(Debug)]
+-pub(super) struct LinkInfo {
+-    pub(super) index: u32,
+-    pub(super) mac: [u8; 6],
+-    pub(super) kind: Option<String>,
++pub(in super::super) struct LinkInfo {
++    pub(in super::super) index: u32,
++    pub(in super::super) mac: [u8; 6],
++    pub(in super::super) kind: Option<String>,
+ }
+ 
+-pub(super) fn read_link(name: &str, namespace: Option<&File>) -> io::Result<LinkInfo> {
++pub(in super::super) fn read_link(name: &str, namespace: Option<&File>) -> io::Result<LinkInfo> {
+     in_namespace(namespace, || {
+         let index = ifindex(name)?;
+         let response = request(
+@@ -313,7 +315,7 @@ pub(super) fn read_link(name: &str, namespace: Option<&File>) -> io::Result<Link
+     })
+ }
+ 
+-pub(super) fn ifindex(name: &str) -> io::Result<u32> {
++pub(in super::super) fn ifindex(name: &str) -> io::Result<u32> {
+     let name = CString::new(name)?;
+     match unsafe { libc::if_nametoindex(name.as_ptr()) } {
+         0 => Err(io::Error::last_os_error()),
+@@ -322,7 +324,7 @@ pub(super) fn ifindex(name: &str) -> io::Result<u32> {
+ }
+ 
+ #[cfg(feature = "native-ebpf")]
+-pub(super) fn interface_indices() -> io::Result<Vec<u32>> {
++pub(in super::super) fn interface_indices() -> io::Result<Vec<u32>> {
+     use dae_netutil::rtnetlink::{dump, read_u32};
+ 
+     let mut indices = Vec::new();
+@@ -337,7 +339,7 @@ fn name_bytes(name: &str) -> io::Result<Vec<u8>> {
+     Ok(CString::new(name)?.into_bytes_with_nul())
+ }
+ 
+-pub(super) fn in_namespace<T: Send>(
++pub(in super::super) fn in_namespace<T: Send>(
+     namespace: Option<&File>,
+     operation: impl FnOnce() -> io::Result<T> + Send,
+ ) -> io::Result<T> {
+@@ -369,7 +371,7 @@ fn link_header(index: u32, up: bool) -> Vec<u8> {
+     header
+ }
+ 
+-pub(super) fn default_route_interfaces(family: u8) -> io::Result<Vec<String>> {
++pub(in super::super) fn default_route_interfaces(family: u8) -> io::Result<Vec<String>> {
+     let mut ifaces = Vec::new();
+     for route in dae_netutil::rtnetlink::default_routes(family)? {
+         let mut name = [0; libc::IF_NAMESIZE];
+@@ -384,3 +386,98 @@ pub(super) fn default_route_interfaces(family: u8) -> io::Result<Vec<String>> {
+     }
+     Ok(ifaces)
+ }
++
++}
++#[cfg(target_os = "linux")]
++pub(super) use imp_linux::*;
++
++#[cfg(not(target_os = "linux"))]
++mod imp_non_linux {
++    use std::ffi::CString;
++    use std::fs::File;
++    use std::io;
++    use std::net::IpAddr;
++    use serde_json::{Value, json};
++
++    fn unsupported() -> io::Error {
++        io::Error::new(io::ErrorKind::Unsupported, "Linux rtnetlink topology requires Linux")
++    }
++
++    pub(in super::super) fn step(
++        steps: &mut Vec<Value>,
++        name: &str,
++        operation: impl FnOnce() -> io::Result<Value>,
++    ) -> Value {
++        let step = match operation() {
++            Ok(detail) => json!({ "name": name, "ok": true, "detail": detail }),
++            Err(error) => json!({ "name": name, "ok": false, "error": error.to_string() }),
++        };
++        steps.push(step.clone());
++        step
++    }
++
++    pub(in super::super) fn create_pair(_host: &str, _peer: &str, _netkit: bool, _no_scrub: bool) -> io::Result<()> { Err(unsupported()) }
++    pub(in super::super) fn create_namespace(_name: &str) -> io::Result<()> { Err(unsupported()) }
++    pub(in super::super) fn delete_namespace(_name: &str) -> io::Result<()> { Err(unsupported()) }
++    pub(in super::super) fn add_address(_name: &str, _address: IpAddr) -> io::Result<()> { Err(unsupported()) }
++    pub(in super::super) fn add_mark_rule(_family: u8, _mark: u32, _table: u32) -> io::Result<()> { Err(unsupported()) }
++    pub(in super::super) fn add_route(_name: &str, _address: IpAddr, _local_table: Option<u32>, _gateway: bool) -> io::Result<()> { Err(unsupported()) }
++    pub(in super::super) fn replace_permanent_neighbor(_name: &str, _address: IpAddr, _mac: [u8; 6]) -> io::Result<()> { Err(unsupported()) }
++    pub(in super::super) fn open_namespace(_name: &str) -> io::Result<File> { Err(unsupported()) }
++    pub(in super::super) fn assign_namespace_id(_namespace: &File) -> io::Result<u32> { Err(unsupported()) }
++    pub(in super::super) fn move_link(_name: &str, _namespace: &File) -> io::Result<()> { Err(unsupported()) }
++    pub(in super::super) fn bring_up(_name: &str, _namespace: Option<&File>) -> io::Result<()> { Err(unsupported()) }
++    pub(in super::super) fn delete_link(_name: &str) -> io::Result<()> { Err(unsupported()) }
++
++    pub(in super::super) struct LinkInfo {
++        pub(in super::super) index: u32,
++        pub(in super::super) mac: [u8; 6],
++        pub(in super::super) kind: Option<String>,
++    }
++
++    pub(in super::super) fn read_link(_name: &str, _namespace: Option<&File>) -> io::Result<LinkInfo> { Err(unsupported()) }
++    pub(in super::super) fn ifindex(name: &str) -> io::Result<u32> {
++        let name = CString::new(name)?;
++        match unsafe { libc::if_nametoindex(name.as_ptr()) } {
++            0 => Err(io::Error::last_os_error()),
++            index => Ok(index),
++        }
++    }
++    pub(in super::super) fn interface_indices() -> io::Result<Vec<u32>> { Ok(Vec::new()) }
++    pub(in super::super) fn in_namespace<T: Send>(
++        namespace: Option<&File>,
++        operation: impl FnOnce() -> io::Result<T> + Send,
++    ) -> io::Result<T> {
++        if namespace.is_some() {
++            return Err(unsupported());
++        }
++        operation()
++    }
++    pub(in super::super) fn default_route_interfaces(family: u8) -> io::Result<Vec<String>> {
++        let mut cmd = std::process::Command::new("/sbin/route");
++        cmd.arg("-n").arg("get");
++        if family == libc::AF_INET6 as u8 {
++            cmd.arg("-inet6");
++        }
++        cmd.arg("default");
++        let output = match cmd.output() {
++            Ok(out) if out.status.success() => out,
++            _ => return Ok(Vec::new()),
++        };
++        let stdout = String::from_utf8_lossy(&output.stdout);
++        let mut ifaces = Vec::new();
++        for line in stdout.lines() {
++            let trimmed = line.trim();
++            if let Some(rest) = trimmed.strip_prefix("interface:") {
++                let iface = rest.trim();
++                if !iface.is_empty() && !ifaces.iter().any(|x| x == iface) {
++                    ifaces.push(iface.to_owned());
++                }
++            }
++        }
++        Ok(ifaces)
++    }
++}
++
++#[cfg(not(target_os = "linux"))]
++pub(super) use imp_non_linux::*;
+diff --git a/crates/dae-datapath/src/tcp_direct.rs b/crates/dae-datapath/src/tcp_direct.rs
+index 7ba7605b..cb4a2c64 100644
+--- a/crates/dae-datapath/src/tcp_direct.rs
++++ b/crates/dae-datapath/src/tcp_direct.rs
+@@ -268,6 +268,8 @@ fn open_socket_with_flags(
+ 
+ fn bind_loopback_port(fd: i32, port: u16) -> io::Result<()> {
+     let addr = libc::sockaddr_in {
++        #[cfg(target_os = "freebsd")]
++        sin_len: size_of::<libc::sockaddr_in>() as u8,
+         sin_family: libc::AF_INET as libc::sa_family_t,
+         sin_port: port.to_be(),
+         sin_addr: libc::in_addr {
+@@ -340,6 +342,8 @@ fn sockaddr_from_socket_addr(addr: SocketAddr) -> (libc::sockaddr_storage, libc:
+     match addr {
+         SocketAddr::V4(addr) => {
+             let raw = libc::sockaddr_in {
++                #[cfg(target_os = "freebsd")]
++                sin_len: size_of::<libc::sockaddr_in>() as u8,
+                 sin_family: libc::AF_INET as libc::sa_family_t,
+                 sin_port: addr.port().to_be(),
+                 sin_addr: libc::in_addr {
+@@ -354,6 +358,8 @@ fn sockaddr_from_socket_addr(addr: SocketAddr) -> (libc::sockaddr_storage, libc:
+         }
+         SocketAddr::V6(addr) => {
+             let raw = libc::sockaddr_in6 {
++                #[cfg(target_os = "freebsd")]
++                sin6_len: size_of::<libc::sockaddr_in6>() as u8,
+                 sin6_family: libc::AF_INET6 as libc::sa_family_t,
+                 sin6_port: addr.port().to_be(),
+                 sin6_flowinfo: addr.flowinfo(),
+@@ -375,11 +381,34 @@ fn set_reuse_addr(fd: i32) -> io::Result<()> {
+ }
+ 
+ fn set_so_mark(fd: i32, mark: u32) -> io::Result<()> {
+-    set_i32_opt(fd, libc::SOL_SOCKET, libc::SO_MARK, mark as i32)
++    #[cfg(target_os = "linux")]
++    {
++        set_i32_opt(fd, libc::SOL_SOCKET, libc::SO_MARK, mark as i32)
++    }
++    #[cfg(target_os = "freebsd")]
++    {
++        if mark == 0 {
++            return Ok(());
++        }
++        set_i32_opt(fd, libc::SOL_SOCKET, libc::SO_USER_COOKIE, mark as i32)
++    }
++    #[cfg(not(any(target_os = "linux", target_os = "freebsd")))]
++    {
++        let _ = (fd, mark);
++        Ok(())
++    }
+ }
+ 
+ fn get_so_mark(fd: i32) -> io::Result<u32> {
+-    get_i32_opt(fd, libc::SOL_SOCKET, libc::SO_MARK).map(|value| value as u32)
++    #[cfg(target_os = "linux")]
++    {
++        get_i32_opt(fd, libc::SOL_SOCKET, libc::SO_MARK).map(|value| value as u32)
++    }
++    #[cfg(not(target_os = "linux"))]
++    {
++        let _ = fd;
++        Ok(0)
++    }
+ }
+ 
+ fn get_socket_protocol(fd: i32) -> io::Result<i32> {
+diff --git a/crates/dae-datapath/src/udp_direct.rs b/crates/dae-datapath/src/udp_direct.rs
+index 556769eb..e3a93867 100644
+--- a/crates/dae-datapath/src/udp_direct.rs
++++ b/crates/dae-datapath/src/udp_direct.rs
+@@ -95,36 +95,72 @@ impl UdpDirectPacketConn {
+ }
+ 
+ fn set_so_mark(fd: i32, mark: u32) -> io::Result<()> {
+-    let mark = mark as libc::c_int;
+-    let status = unsafe {
+-        libc::setsockopt(
+-            fd,
+-            libc::SOL_SOCKET,
+-            libc::SO_MARK,
+-            (&mark as *const libc::c_int).cast::<libc::c_void>(),
+-            std::mem::size_of::<libc::c_int>() as libc::socklen_t,
+-        )
+-    };
+-    if status < 0 {
+-        return Err(io::Error::last_os_error());
++    #[cfg(target_os = "linux")]
++    {
++        let mark = mark as libc::c_int;
++        let status = unsafe {
++            libc::setsockopt(
++                fd,
++                libc::SOL_SOCKET,
++                libc::SO_MARK,
++                (&mark as *const libc::c_int).cast::<libc::c_void>(),
++                std::mem::size_of::<libc::c_int>() as libc::socklen_t,
++            )
++        };
++        if status < 0 {
++            return Err(io::Error::last_os_error());
++        }
++        Ok(())
++    }
++    #[cfg(target_os = "freebsd")]
++    {
++        if mark == 0 {
++            return Ok(());
++        }
++        let cookie = mark;
++        let status = unsafe {
++            libc::setsockopt(
++                fd,
++                libc::SOL_SOCKET,
++                libc::SO_USER_COOKIE,
++                (&cookie as *const u32).cast::<libc::c_void>(),
++                std::mem::size_of::<u32>() as libc::socklen_t,
++            )
++        };
++        if status < 0 {
++            return Err(io::Error::last_os_error());
++        }
++        Ok(())
++    }
++    #[cfg(not(any(target_os = "linux", target_os = "freebsd")))]
++    {
++        let _ = (fd, mark);
++        Ok(())
+     }
+-    Ok(())
+ }
+ 
+ fn get_so_mark(fd: i32) -> io::Result<u32> {
+-    let mut mark: libc::c_int = 0;
+-    let mut len = std::mem::size_of::<libc::c_int>() as libc::socklen_t;
+-    let status = unsafe {
+-        libc::getsockopt(
+-            fd,
+-            libc::SOL_SOCKET,
+-            libc::SO_MARK,
+-            (&mut mark as *mut libc::c_int).cast::<libc::c_void>(),
+-            &mut len as *mut libc::socklen_t,
+-        )
+-    };
+-    if status < 0 {
+-        return Err(io::Error::last_os_error());
++    #[cfg(target_os = "linux")]
++    {
++        let mut mark: libc::c_int = 0;
++        let mut len = std::mem::size_of::<libc::c_int>() as libc::socklen_t;
++        let status = unsafe {
++            libc::getsockopt(
++                fd,
++                libc::SOL_SOCKET,
++                libc::SO_MARK,
++                (&mut mark as *mut libc::c_int).cast::<libc::c_void>(),
++                &mut len as *mut libc::socklen_t,
++            )
++        };
++        if status < 0 {
++            return Err(io::Error::last_os_error());
++        }
++        Ok(mark as u32)
++    }
++    #[cfg(not(target_os = "linux"))]
++    {
++        let _ = fd;
++        Ok(0)
+     }
+-    Ok(mark as u32)
+ }
+diff --git a/crates/dae-datapath/src/udp_io.rs b/crates/dae-datapath/src/udp_io.rs
+index ef321d7e..3c6a2433 100644
+--- a/crates/dae-datapath/src/udp_io.rs
++++ b/crates/dae-datapath/src/udp_io.rs
+@@ -245,7 +245,7 @@ pub struct UdpPayload {
+ }
+ 
+ impl UdpPayload {
+-    fn from_vec(bytes: Vec<u8>) -> Self {
++    pub fn from_vec(bytes: Vec<u8>) -> Self {
+         Self {
+             bytes,
+             pool: None,
+@@ -405,7 +405,7 @@ fn recvmsg_udp_original_dst_with_capacity(
+     msg.msg_iov = &mut iov;
+     msg.msg_iovlen = 1;
+     msg.msg_control = control.as_mut_ptr().cast::<libc::c_void>();
+-    #[cfg(target_env = "musl")]
++    #[cfg(any(target_env = "musl", target_os = "freebsd"))]
+     {
+         msg.msg_controllen = u32::try_from(control.len()).map_err(|_| {
+             UdpOriginalDstRecvError::Io(io::Error::new(
+@@ -414,7 +414,7 @@ fn recvmsg_udp_original_dst_with_capacity(
+             ))
+         })?;
+     }
+-    #[cfg(not(target_env = "musl"))]
++    #[cfg(not(any(target_env = "musl", target_os = "freebsd")))]
+     {
+         msg.msg_controllen = control.len();
+     }
+@@ -468,11 +468,11 @@ fn original_dst_from_msghdr(msg: &libc::msghdr) -> Option<SocketAddr> {
+     unsafe {
+         let mut cmsg = libc::CMSG_FIRSTHDR(msg);
+         while !cmsg.is_null() {
+-            if (*cmsg).cmsg_level == libc::SOL_IP && (*cmsg).cmsg_type == IP_ORIGDSTADDR {
++            if (*cmsg).cmsg_level == libc::IPPROTO_IP && (*cmsg).cmsg_type == IP_ORIGDSTADDR {
+                 let addr = *(libc::CMSG_DATA(cmsg).cast::<libc::sockaddr_in>());
+                 return Some(SocketAddr::V4(sockaddr_in_to_v4(addr)));
+             }
+-            if (*cmsg).cmsg_level == libc::SOL_IPV6 && (*cmsg).cmsg_type == IPV6_ORIGDSTADDR {
++            if (*cmsg).cmsg_level == libc::IPPROTO_IPV6 && (*cmsg).cmsg_type == IPV6_ORIGDSTADDR {
+                 let addr = *(libc::CMSG_DATA(cmsg).cast::<libc::sockaddr_in6>());
+                 return Some(sockaddr_in6_to_addr(addr));
+             }
+diff --git a/crates/dae-datapath/src/udp_io/syscall_batch.rs b/crates/dae-datapath/src/udp_io/syscall_batch.rs
+index 5adb70b2..82e368bc 100644
+--- a/crates/dae-datapath/src/udp_io/syscall_batch.rs
++++ b/crates/dae-datapath/src/udp_io/syscall_batch.rs
+@@ -175,7 +175,7 @@ impl UdpBatchReceiver {
+             }
+             #[cfg(not(target_env = "musl"))]
+             {
+-                messages[index].msg_hdr.msg_controllen = slot.control.len();
++                messages[index].msg_hdr.msg_controllen = slot.control.len() as _;
+             }
+         }
+ 
+@@ -250,7 +250,7 @@ fn recvmmsg_syscall(fd: RawFd, messages: &mut [libc::mmsghdr]) -> io::Result<usi
+         libc::recvmmsg(
+             fd,
+             messages.as_mut_ptr(),
+-            messages.len() as libc::c_uint,
++            messages.len() as _,
+             MMSG_DONTWAIT,
+             std::ptr::null_mut(),
+         )
+@@ -299,7 +299,7 @@ pub fn try_sendmmsg(fd: RawFd, datagrams: &[UdpSendMessage<'_>]) -> io::Result<u
+             libc::sendmmsg(
+                 fd,
+                 messages.as_mut_ptr(),
+-                count as libc::c_uint,
++                count as _,
+                 MMSG_DONTWAIT,
+             )
+         };
+@@ -324,6 +324,8 @@ fn socket_addr_to_storage(addr: SocketAddr) -> (libc::sockaddr_storage, libc::so
+     match addr {
+         SocketAddr::V4(addr) => {
+             let value = libc::sockaddr_in {
++                #[cfg(target_os = "freebsd")]
++                sin_len: std::mem::size_of::<libc::sockaddr_in>() as u8,
+                 sin_family: libc::AF_INET as libc::sa_family_t,
+                 sin_port: addr.port().to_be(),
+                 sin_addr: libc::in_addr {
+@@ -344,6 +346,8 @@ fn socket_addr_to_storage(addr: SocketAddr) -> (libc::sockaddr_storage, libc::so
+         }
+         SocketAddr::V6(addr) => {
+             let value = libc::sockaddr_in6 {
++                #[cfg(target_os = "freebsd")]
++                sin6_len: std::mem::size_of::<libc::sockaddr_in6>() as u8,
+                 sin6_family: libc::AF_INET6 as libc::sa_family_t,
+                 sin6_port: addr.port().to_be(),
+                 sin6_flowinfo: addr.flowinfo(),
+diff --git a/crates/dae-ebpf-loader/src/lib/fd_handoff.rs b/crates/dae-ebpf-loader/src/lib/fd_handoff.rs
+index 48346929..ac160003 100644
+--- a/crates/dae-ebpf-loader/src/lib/fd_handoff.rs
++++ b/crates/dae-ebpf-loader/src/lib/fd_handoff.rs
+@@ -23,13 +23,13 @@ pub(super) fn send_fd_handoff(socket_fd: i32, payload: &[u8], fds: &[i32]) -> Re
+     msg.msg_control = control.as_mut_ptr().cast::<libc::c_void>();
+     #[cfg(target_env = "musl")]
+     {
+-        msg.msg_controllen = u32::try_from(control.len()).map_err(|_| {
++        msg.msg_controllen = (u32::try_from(control.len()).map_err(|_| {
+             "fd handoff control buffer exceeds the platform msghdr limit".to_owned()
+-        })?;
++        })?) as _;
+     }
+     #[cfg(not(target_env = "musl"))]
+     {
+-        msg.msg_controllen = control.len();
++        msg.msg_controllen = (control.len()) as _;
+     }
+ 
+     unsafe {
+@@ -41,11 +41,11 @@ pub(super) fn send_fd_handoff(socket_fd: i32, payload: &[u8], fds: &[i32]) -> Re
+         (*cmsg).cmsg_type = libc::SCM_RIGHTS;
+         #[cfg(target_env = "musl")]
+         {
+-            (*cmsg).cmsg_len = cmsg_len;
++            (*cmsg).cmsg_len = (cmsg_len) as _;
+         }
+         #[cfg(not(target_env = "musl"))]
+         {
+-            (*cmsg).cmsg_len = cmsg_len as usize;
++            (*cmsg).cmsg_len = (cmsg_len as usize) as _;
+         }
+         std::ptr::copy_nonoverlapping(
+             fds.as_ptr().cast::<u8>(),
+diff --git a/crates/dae-ebpf-support/src/cgroup.rs b/crates/dae-ebpf-support/src/cgroup.rs
+index f0261256..f66ac04a 100644
+--- a/crates/dae-ebpf-support/src/cgroup.rs
++++ b/crates/dae-ebpf-support/src/cgroup.rs
+@@ -286,11 +286,7 @@ fn bpf_link_create(prog_fd: i32, target_fd: i32, attach_type: u32) -> Result<Own
+ 
+ fn bpf_syscall<T>(cmd: u32, attr: &T) -> Result<i32, String> {
+     let ret = unsafe {
+-        libc::syscall(
+-            libc::SYS_bpf,
+-            cmd,
+-            attr as *const T as *const libc::c_void,
+-            std::mem::size_of::<T>(),
++        crate::sys_bpf_raw((cmd) as u32, (attr as *const T as *const libc::c_void) as *const libc::c_void, std::mem::size_of::<T>(),
+         )
+     };
+     if ret < 0 {
+diff --git a/crates/dae-ebpf-support/src/cgroup_query.rs b/crates/dae-ebpf-support/src/cgroup_query.rs
+index 8392aede..bba17078 100644
+--- a/crates/dae-ebpf-support/src/cgroup_query.rs
++++ b/crates/dae-ebpf-support/src/cgroup_query.rs
+@@ -74,11 +74,7 @@ fn query_cgroup_attachment(
+             revision: 0,
+         };
+         let ret = unsafe {
+-            libc::syscall(
+-                libc::SYS_bpf,
+-                BPF_PROG_QUERY,
+-                &mut attr as *mut BpfAttrProgQuery,
+-                std::mem::size_of::<BpfAttrProgQuery>(),
++            crate::sys_bpf_raw((BPF_PROG_QUERY) as u32, (&mut attr as *mut BpfAttrProgQuery) as *const libc::c_void, std::mem::size_of::<BpfAttrProgQuery>(),
+             )
+         };
+         if ret >= 0 {
+diff --git a/crates/dae-ebpf-support/src/lib.rs b/crates/dae-ebpf-support/src/lib.rs
+index b31b3545..5860e827 100644
+--- a/crates/dae-ebpf-support/src/lib.rs
++++ b/crates/dae-ebpf-support/src/lib.rs
+@@ -196,3 +196,18 @@ pub use tproxy_listener::{
+     open_tproxy_listener_set_in_netns, open_transparent_udp_socket_bound,
+     open_transparent_udp_socket_bound_in_netns,
+ };
++
++
++#[cfg(target_os = "linux")]
++pub(crate) unsafe fn sys_bpf_raw(cmd: u32, attr: *const libc::c_void, size: usize) -> libc::c_long {
++    unsafe { libc::syscall(libc::SYS_bpf, cmd, attr, size) }
++}
++
++#[cfg(not(target_os = "linux"))]
++pub(crate) unsafe fn sys_bpf_raw(_cmd: u32, _attr: *const libc::c_void, _size: usize) -> libc::c_long {
++    #[cfg(target_os = "freebsd")]
++    unsafe {
++        *libc::__error() = libc::ENOSYS;
++    }
++    -1
++}
+diff --git a/crates/dae-ebpf-support/src/routing_maps.rs b/crates/dae-ebpf-support/src/routing_maps.rs
+index 1c6aa315..1f448be9 100644
+--- a/crates/dae-ebpf-support/src/routing_maps.rs
++++ b/crates/dae-ebpf-support/src/routing_maps.rs
+@@ -304,11 +304,7 @@ fn create_lpm_trie_map(spec: &LpmMapBuildSpec) -> io::Result<ValidatedRuntimeMap
+     // SAFETY: The attr pointer references a fully initialized BPF_MAP_CREATE
+     // payload for the duration of the syscall.
+     let fd = unsafe {
+-        libc::syscall(
+-            libc::SYS_bpf,
+-            BPF_MAP_CREATE,
+-            &attr as *const BpfMapCreateAttr,
+-            size_of::<BpfMapCreateAttr>(),
++        crate::sys_bpf_raw((BPF_MAP_CREATE) as u32, (&attr as *const BpfMapCreateAttr) as *const libc::c_void, size_of::<BpfMapCreateAttr>(),
+         )
+     };
+     if fd < 0 {
+diff --git a/crates/dae-ebpf-support/src/runtime_maps.rs b/crates/dae-ebpf-support/src/runtime_maps.rs
+index 1872cf05..e8c456f0 100644
+--- a/crates/dae-ebpf-support/src/runtime_maps.rs
++++ b/crates/dae-ebpf-support/src/runtime_maps.rs
+@@ -316,11 +316,7 @@ pub fn map_ids() -> io::Result<Vec<u32>> {
+         // SAFETY: The attr pointer references a valid BPF_MAP_GET_NEXT_ID payload
+         // for the duration of the syscall.
+         let status = unsafe {
+-            libc::syscall(
+-                libc::SYS_bpf,
+-                BPF_MAP_GET_NEXT_ID,
+-                &mut attr as *mut BpfIdAttr,
+-                size_of::<BpfIdAttr>(),
++            crate::sys_bpf_raw((BPF_MAP_GET_NEXT_ID) as u32, (&mut attr as *mut BpfIdAttr) as *const libc::c_void, size_of::<BpfIdAttr>(),
+             )
+         };
+         if status < 0 {
+@@ -344,11 +340,7 @@ pub fn open_map_fd(id: u32) -> io::Result<OwnedFd> {
+     // SAFETY: The attr pointer references a valid BPF_MAP_GET_FD_BY_ID payload
+     // for the duration of the syscall.
+     let fd = unsafe {
+-        libc::syscall(
+-            libc::SYS_bpf,
+-            BPF_MAP_GET_FD_BY_ID,
+-            &attr as *const BpfIdAttr,
+-            size_of::<BpfIdAttr>(),
++        crate::sys_bpf_raw((BPF_MAP_GET_FD_BY_ID) as u32, (&attr as *const BpfIdAttr) as *const libc::c_void, size_of::<BpfIdAttr>(),
+         )
+     };
+     if fd < 0 {
+@@ -385,11 +377,7 @@ pub fn map_info(fd: i32) -> io::Result<RuntimeMapInfo> {
+     // SAFETY: The attr pointer and info buffer are valid for the syscall and
+     // info_len matches the BpfMapInfo layout expected by this userspace wrapper.
+     let status = unsafe {
+-        libc::syscall(
+-            libc::SYS_bpf,
+-            BPF_OBJ_GET_INFO_BY_FD,
+-            &attr as *const BpfInfoAttr,
+-            size_of::<BpfInfoAttr>(),
++        crate::sys_bpf_raw((BPF_OBJ_GET_INFO_BY_FD) as u32, (&attr as *const BpfInfoAttr) as *const libc::c_void, size_of::<BpfInfoAttr>(),
+         )
+     };
+     if status < 0 {
+@@ -474,11 +462,7 @@ fn update_map_elem_bytes_with_sizes(
+     // SAFETY: The key and value slices remain alive for the syscall and the
+     // kernel reads exactly the map key/value sizes from their pointers.
+     let status = unsafe {
+-        libc::syscall(
+-            libc::SYS_bpf,
+-            BPF_MAP_UPDATE_ELEM,
+-            &attr as *const BpfMapUpdateElemAttr,
+-            size_of::<BpfMapUpdateElemAttr>(),
++        crate::sys_bpf_raw((BPF_MAP_UPDATE_ELEM) as u32, (&attr as *const BpfMapUpdateElemAttr) as *const libc::c_void, size_of::<BpfMapUpdateElemAttr>(),
+         )
+     };
+     if status < 0 {
+@@ -502,11 +486,7 @@ fn delete_map_elem_bytes_with_size(map_fd: RawFd, key: &[u8], key_size: u32) ->
+     // SAFETY: The key slice remains alive for the syscall and points to the map
+     // key bytes expected by the target map.
+     let status = unsafe {
+-        libc::syscall(
+-            libc::SYS_bpf,
+-            BPF_MAP_DELETE_ELEM,
+-            &attr as *const BpfMapDeleteElemAttr,
+-            size_of::<BpfMapDeleteElemAttr>(),
++        crate::sys_bpf_raw((BPF_MAP_DELETE_ELEM) as u32, (&attr as *const BpfMapDeleteElemAttr) as *const libc::c_void, size_of::<BpfMapDeleteElemAttr>(),
+         )
+     };
+     if status < 0 {
+@@ -538,11 +518,7 @@ fn lookup_map_elem_bytes_with_sizes(
+     // SAFETY: The key and mutable value slices remain alive for the syscall and
+     // the kernel writes into the provided value buffer.
+     let status = unsafe {
+-        libc::syscall(
+-            libc::SYS_bpf,
+-            BPF_MAP_LOOKUP_ELEM,
+-            &attr as *const BpfMapLookupElemAttr,
+-            size_of::<BpfMapLookupElemAttr>(),
++        crate::sys_bpf_raw((BPF_MAP_LOOKUP_ELEM) as u32, (&attr as *const BpfMapLookupElemAttr) as *const libc::c_void, size_of::<BpfMapLookupElemAttr>(),
+         )
+     };
+     if status < 0 {
+@@ -657,11 +633,7 @@ fn visit_map_keys_by_fd_with_limits(
+         // SAFETY: current_key/next_key buffers are sized to the map key size and
+         // remain valid for the duration of BPF_MAP_GET_NEXT_KEY.
+         let status = unsafe {
+-            libc::syscall(
+-                libc::SYS_bpf,
+-                BPF_MAP_GET_NEXT_KEY,
+-                &mut attr as *mut BpfMapGetNextKeyAttr,
+-                size_of::<BpfMapGetNextKeyAttr>(),
++            crate::sys_bpf_raw((BPF_MAP_GET_NEXT_KEY) as u32, (&mut attr as *mut BpfMapGetNextKeyAttr) as *const libc::c_void, size_of::<BpfMapGetNextKeyAttr>(),
+             )
+         };
+         if status < 0 {
+diff --git a/crates/dae-ebpf-support/src/runtime_maps/batch.rs b/crates/dae-ebpf-support/src/runtime_maps/batch.rs
+index edadefb1..68d561bd 100644
+--- a/crates/dae-ebpf-support/src/runtime_maps/batch.rs
++++ b/crates/dae-ebpf-support/src/runtime_maps/batch.rs
+@@ -53,11 +53,7 @@ pub(super) fn visit(
+         // SAFETY: map metadata fixes buffer element sizes. Cursors and mutable
+         // output buffers remain alive and exclusive for the complete syscall.
+         let status = unsafe {
+-            libc::syscall(
+-                libc::SYS_bpf,
+-                24,
+-                &mut attr as *mut BatchAttr,
+-                size_of::<BatchAttr>(),
++            crate::sys_bpf_raw((24) as u32, (&mut attr as *mut BatchAttr) as *const libc::c_void, size_of::<BatchAttr>(),
+             )
+         };
+         let error = (status < 0).then(io::Error::last_os_error);
+diff --git a/crates/dae-ebpf-support/src/sockmap.rs b/crates/dae-ebpf-support/src/sockmap.rs
+index f3d2a822..47b3b7d8 100644
+--- a/crates/dae-ebpf-support/src/sockmap.rs
++++ b/crates/dae-ebpf-support/src/sockmap.rs
+@@ -339,11 +339,7 @@ fn create_sockmap() -> io::Result<OwnedFd> {
+     };
+     attr.map_name[..12].copy_from_slice(b"dae36sockmap");
+     let fd = unsafe {
+-        libc::syscall(
+-            libc::SYS_bpf,
+-            BPF_MAP_CREATE,
+-            &attr as *const BpfMapCreateAttr,
+-            size_of::<BpfMapCreateAttr>(),
++        crate::sys_bpf_raw((BPF_MAP_CREATE) as u32, (&attr as *const BpfMapCreateAttr) as *const libc::c_void, size_of::<BpfMapCreateAttr>(),
+         )
+     };
+     if fd < 0 {
+@@ -362,11 +358,7 @@ fn update_sockmap_fd(map_fd: i32, key: u32, socket_fd: i32) -> io::Result<()> {
+         ..BpfMapUpdateElemAttr::default()
+     };
+     let status = unsafe {
+-        libc::syscall(
+-            libc::SYS_bpf,
+-            BPF_MAP_UPDATE_ELEM,
+-            &attr as *const BpfMapUpdateElemAttr,
+-            size_of::<BpfMapUpdateElemAttr>(),
++        crate::sys_bpf_raw((BPF_MAP_UPDATE_ELEM) as u32, (&attr as *const BpfMapUpdateElemAttr) as *const libc::c_void, size_of::<BpfMapUpdateElemAttr>(),
+         )
+     };
+     if status < 0 {
+diff --git a/crates/dae-ebpf-support/src/sockmap/publication.rs b/crates/dae-ebpf-support/src/sockmap/publication.rs
+index f98324ea..76ed6b7e 100644
+--- a/crates/dae-ebpf-support/src/sockmap/publication.rs
++++ b/crates/dae-ebpf-support/src/sockmap/publication.rs
+@@ -219,7 +219,15 @@ fn validate_socket(fd: i32, tcp: bool) -> io::Result<u64> {
+             "expected IP TCP listener / UDP socket",
+         ));
+     }
+-    socket_option(fd, libc::SO_COOKIE)
++    #[cfg(target_os = "linux")]
++    {
++        socket_option(fd, libc::SO_COOKIE)
++    }
++    #[cfg(not(target_os = "linux"))]
++    {
++        let _ = fd;
++        Err(io::Error::new(io::ErrorKind::Unsupported, "SO_COOKIE requires Linux"))
++    }
+ }
+ 
+ #[cfg(test)]
+diff --git a/crates/dae-ebpf-support/src/temporary_map.rs b/crates/dae-ebpf-support/src/temporary_map.rs
+index 508dc8e1..7beebdfd 100644
+--- a/crates/dae-ebpf-support/src/temporary_map.rs
++++ b/crates/dae-ebpf-support/src/temporary_map.rs
+@@ -100,11 +100,7 @@ fn create_array_map() -> io::Result<OwnedFd> {
+     };
+     attr.map_name[..10].copy_from_slice(b"dae_stg161");
+     let fd = unsafe {
+-        libc::syscall(
+-            libc::SYS_bpf,
+-            BPF_MAP_CREATE,
+-            &attr as *const BpfMapCreateAttr,
+-            size_of::<BpfMapCreateAttr>(),
++        crate::sys_bpf_raw((BPF_MAP_CREATE) as u32, (&attr as *const BpfMapCreateAttr) as *const libc::c_void, size_of::<BpfMapCreateAttr>(),
+         )
+     };
+     if fd < 0 {
+@@ -155,11 +151,7 @@ fn obj_get(path: &Path) -> io::Result<OwnedFd> {
+         file_flags: 0,
+     };
+     let fd = unsafe {
+-        libc::syscall(
+-            libc::SYS_bpf,
+-            BPF_OBJ_GET,
+-            &attr as *const BpfObjAttr,
+-            size_of::<BpfObjAttr>(),
++        crate::sys_bpf_raw((BPF_OBJ_GET) as u32, (&attr as *const BpfObjAttr) as *const libc::c_void, size_of::<BpfObjAttr>(),
+         )
+     };
+     if fd < 0 {
+@@ -178,7 +170,7 @@ fn c_path(path: &Path) -> io::Result<CString> {
+ }
+ 
+ fn bpf_zero_status<T>(cmd: libc::c_uint, attr: &T, size: usize) -> io::Result<()> {
+-    let status = unsafe { libc::syscall(libc::SYS_bpf, cmd, attr as *const T, size) };
++    let status = unsafe { crate::sys_bpf_raw((cmd) as u32, (attr as *const T) as *const libc::c_void, size) };
+     if status < 0 {
+         return Err(io::Error::last_os_error());
+     }
+diff --git a/crates/dae-ebpf-support/src/temporary_program.rs b/crates/dae-ebpf-support/src/temporary_program.rs
+index 05fa84ae..11cbf857 100644
+--- a/crates/dae-ebpf-support/src/temporary_program.rs
++++ b/crates/dae-ebpf-support/src/temporary_program.rs
+@@ -75,11 +75,7 @@ fn load_minimal_socket_filter_program() -> io::Result<OwnedFd> {
+     attr.prog_name[..10].copy_from_slice(b"dae_stg162");
+ 
+     let fd = unsafe {
+-        libc::syscall(
+-            libc::SYS_bpf,
+-            BPF_PROG_LOAD,
+-            &attr as *const BpfProgLoadAttr,
+-            size_of::<BpfProgLoadAttr>(),
++        crate::sys_bpf_raw((BPF_PROG_LOAD) as u32, (&attr as *const BpfProgLoadAttr) as *const libc::c_void, size_of::<BpfProgLoadAttr>(),
+         )
+     };
+     if fd < 0 {
+@@ -105,7 +101,7 @@ fn attach_socket_filter(socket_fd: i32, program_fd: i32) -> io::Result<()> {
+         libc::setsockopt(
+             socket_fd,
+             libc::SOL_SOCKET,
+-            libc::SO_ATTACH_BPF,
++            { #[cfg(target_os = "linux")] { libc::SO_ATTACH_BPF } #[cfg(not(target_os = "linux"))] { return Err(io::Error::new(io::ErrorKind::Unsupported, "SO_ATTACH_BPF requires Linux")); } },
+             (&fd as *const libc::c_int).cast::<libc::c_void>(),
+             size_of::<libc::c_int>() as libc::socklen_t,
+         )
+@@ -122,7 +118,7 @@ fn detach_socket_filter(socket_fd: i32) -> io::Result<()> {
+         libc::setsockopt(
+             socket_fd,
+             libc::SOL_SOCKET,
+-            libc::SO_DETACH_BPF,
++            { #[cfg(target_os = "linux")] { libc::SO_DETACH_BPF } #[cfg(not(target_os = "linux"))] { return Err(io::Error::new(io::ErrorKind::Unsupported, "SO_DETACH_BPF requires Linux")); } },
+             (&value as *const libc::c_int).cast::<libc::c_void>(),
+             size_of::<libc::c_int>() as libc::socklen_t,
+         )
+diff --git a/crates/dae-ebpf-support/src/tproxy_listener.rs b/crates/dae-ebpf-support/src/tproxy_listener.rs
+index d9910473..3c1f9bc7 100644
+--- a/crates/dae-ebpf-support/src/tproxy_listener.rs
++++ b/crates/dae-ebpf-support/src/tproxy_listener.rs
+@@ -135,11 +135,19 @@ impl Drop for NetnsGuard {
+ }
+ 
+ fn set_netns(fd: i32) -> io::Result<()> {
+-    let status = unsafe { libc::setns(fd, libc::CLONE_NEWNET) };
+-    if status < 0 {
+-        return Err(io::Error::last_os_error());
++    #[cfg(target_os = "linux")]
++    {
++        let status = unsafe { libc::setns(fd, libc::CLONE_NEWNET) };
++        if status < 0 {
++            return Err(io::Error::last_os_error());
++        }
++        Ok(())
++    }
++    #[cfg(not(target_os = "linux"))]
++    {
++        let _ = fd;
++        Err(io::Error::new(io::ErrorKind::Unsupported, "setns requires Linux"))
+     }
+-    Ok(())
+ }
+ 
+ fn open_socket(family: libc::c_int, socket_type: libc::c_int) -> io::Result<OwnedFd> {
+@@ -180,20 +188,28 @@ fn open_ipv4_tproxy_bound_socket(socket_type: libc::c_int, port: u16) -> io::Res
+ }
+ 
+ fn apply_tproxy_control(fd: i32) -> io::Result<()> {
+-    set_opt(fd, libc::SOL_SOCKET, libc::SO_REUSEADDR, 1)?;
+-    let ipv4_transparent = set_opt(fd, libc::IPPROTO_IP, libc::IP_TRANSPARENT, 1);
+-    let ipv6_transparent = set_opt(fd, libc::SOL_IPV6, IPV6_TRANSPARENT, 1);
+-    if ipv4_transparent.is_err() && ipv6_transparent.is_err() {
+-        return Err(ipv4_transparent
+-            .err()
+-            .unwrap_or_else(io::Error::last_os_error));
++    #[cfg(target_os = "linux")]
++    {
++        set_opt(fd, libc::SOL_SOCKET, libc::SO_REUSEADDR, 1)?;
++        let ipv4_transparent = set_opt(fd, libc::IPPROTO_IP, libc::IP_TRANSPARENT, 1);
++        let ipv6_transparent = set_opt(fd, libc::SOL_IPV6, IPV6_TRANSPARENT, 1);
++        if ipv4_transparent.is_err() && ipv6_transparent.is_err() {
++            return Err(ipv4_transparent
++                .err()
++                .unwrap_or_else(io::Error::last_os_error));
++        }
++        let ipv4 = set_opt(fd, libc::SOL_IP, libc::IP_RECVORIGDSTADDR, 1);
++        let ipv6 = set_opt(fd, libc::SOL_IPV6, libc::IPV6_RECVORIGDSTADDR, 1);
++        if ipv4.is_err() && ipv6.is_err() {
++            return Err(ipv4.err().unwrap_or_else(io::Error::last_os_error));
++        }
++        Ok(())
+     }
+-    let ipv4 = set_opt(fd, libc::SOL_IP, libc::IP_RECVORIGDSTADDR, 1);
+-    let ipv6 = set_opt(fd, libc::SOL_IPV6, libc::IPV6_RECVORIGDSTADDR, 1);
+-    if ipv4.is_err() && ipv6.is_err() {
+-        return Err(ipv4.err().unwrap_or_else(io::Error::last_os_error));
++    #[cfg(not(target_os = "linux"))]
++    {
++        let _ = fd;
++        Err(io::Error::new(io::ErrorKind::Unsupported, "Linux TPROXY socket options require Linux"))
+     }
+-    Ok(())
+ }
+ 
+ fn set_dual_stack(fd: i32) -> io::Result<()> {
+@@ -206,6 +222,8 @@ fn bind_ipv4_any(fd: i32, port: u16) -> io::Result<()> {
+ 
+ fn bind_ipv4(fd: i32, ip: Ipv4Addr, port: u16) -> io::Result<()> {
+     let addr = libc::sockaddr_in {
++        #[cfg(target_os = "freebsd")]
++        sin_len: size_of::<libc::sockaddr_in>() as u8,
+         sin_family: libc::AF_INET as libc::sa_family_t,
+         sin_port: port.to_be(),
+         sin_addr: libc::in_addr {
+@@ -228,6 +246,8 @@ fn bind_ipv4(fd: i32, ip: Ipv4Addr, port: u16) -> io::Result<()> {
+ 
+ fn bind_ipv6(fd: i32, ip: Ipv6Addr, port: u16) -> io::Result<()> {
+     let addr = libc::sockaddr_in6 {
++        #[cfg(target_os = "freebsd")]
++        sin6_len: size_of::<libc::sockaddr_in6>() as u8,
+         sin6_family: libc::AF_INET6 as libc::sa_family_t,
+         sin6_port: port.to_be(),
+         sin6_flowinfo: 0,
+@@ -268,20 +288,30 @@ fn socket_family(addr: SocketAddr) -> libc::c_int {
+ }
+ 
+ fn read_options(fd: i32) -> io::Result<TproxySocketOptions> {
+-    let ip_transparent = get_opt(fd, libc::IPPROTO_IP, libc::IP_TRANSPARENT).unwrap_or(0) != 0;
+-    let ipv6_transparent = get_opt(fd, libc::SOL_IPV6, IPV6_TRANSPARENT).unwrap_or(0) != 0;
+-    let so_reuseaddr = get_opt(fd, libc::SOL_SOCKET, libc::SO_REUSEADDR)? != 0;
+-    let ip_recvorigdstaddr = get_opt(fd, libc::SOL_IP, libc::IP_RECVORIGDSTADDR).unwrap_or(0) != 0;
+-    let ipv6_recvorigdstaddr =
+-        get_opt(fd, libc::SOL_IPV6, libc::IPV6_RECVORIGDSTADDR).unwrap_or(0) != 0;
+-    Ok(TproxySocketOptions {
+-        ip_transparent,
+-        ipv6_transparent,
+-        so_reuseaddr,
+-        ip_recvorigdstaddr,
+-        ipv6_recvorigdstaddr,
+-        original_dst_capture_ready: ip_recvorigdstaddr || ipv6_recvorigdstaddr,
+-    })
++    #[cfg(target_os = "linux")]
++    {
++        let ip_transparent = get_opt(fd, libc::IPPROTO_IP, libc::IP_TRANSPARENT).unwrap_or(0) != 0;
++        let ipv6_transparent = get_opt(fd, libc::SOL_IPV6, IPV6_TRANSPARENT).unwrap_or(0) != 0;
++        let so_reuseaddr = get_opt(fd, libc::SOL_SOCKET, libc::SO_REUSEADDR)? != 0;
++        let ip_recvorigdstaddr =
++            get_opt(fd, libc::SOL_IP, libc::IP_RECVORIGDSTADDR).unwrap_or(0) != 0;
++        let ipv6_recvorigdstaddr =
++            get_opt(fd, libc::SOL_IPV6, libc::IPV6_RECVORIGDSTADDR).unwrap_or(0) != 0;
++        let original_dst_capture_ready = ip_recvorigdstaddr || ipv6_recvorigdstaddr;
++        Ok(TproxySocketOptions {
++            ip_transparent,
++            ipv6_transparent,
++            so_reuseaddr,
++            ip_recvorigdstaddr,
++            ipv6_recvorigdstaddr,
++            original_dst_capture_ready,
++        })
++    }
++    #[cfg(not(target_os = "linux"))]
++    {
++        let _ = fd;
++        Err(io::Error::new(io::ErrorKind::Unsupported, "Linux TPROXY read_options requires Linux"))
++    }
+ }
+ 
+ fn set_opt(fd: i32, level: i32, option: i32, value: i32) -> io::Result<()> {
+diff --git a/crates/dae-product-control/src/network.rs b/crates/dae-product-control/src/network.rs
+index 4fe13016..8081e2a9 100644
+--- a/crates/dae-product-control/src/network.rs
++++ b/crates/dae-product-control/src/network.rs
+@@ -90,6 +90,7 @@ fn connect_product_control_tcp_addr(
+         socket2::Domain::IPV6
+     };
+     let socket = socket2::Socket::new(domain, socket2::Type::STREAM, Some(socket2::Protocol::TCP))?;
++    #[cfg(target_os = "linux")]
+     socket.set_mark(mark)?;
+     socket.connect_timeout(&address.into(), timeout)?;
+     Ok(socket.into())
+diff --git a/crates/dae-product-control/src/system_interfaces.rs b/crates/dae-product-control/src/system_interfaces.rs
+index d74988e3..30b5f438 100644
+--- a/crates/dae-product-control/src/system_interfaces.rs
++++ b/crates/dae-product-control/src/system_interfaces.rs
+@@ -11,17 +11,179 @@ mod netlink;
+ pub fn list_system_interfaces(up: Option<bool>, only_global_scope: bool) -> io::Result<Vec<Value>> {
+     #[cfg(target_os = "linux")]
+     let native = netlink::interfaces(only_global_scope);
+-    #[cfg(not(target_os = "linux"))]
++    #[cfg(target_os = "freebsd")]
++    let native = freebsd_interfaces(only_global_scope);
++    #[cfg(not(any(target_os = "linux", target_os = "freebsd")))]
+     let native = {
+         let _ = only_global_scope;
+         Err(io::Error::from(io::ErrorKind::Unsupported))
+     };
++    #[cfg(target_os = "freebsd")]
++    let mut items = native?;
++    #[cfg(not(target_os = "freebsd"))]
+     let mut items = native.or_else(|_| sysfs_interfaces(None, &HashMap::new()))?;
+     lan::annotate_lan_recommendations(&mut items);
+     items.retain(|item| up.is_none_or(|wanted| item["up"].as_bool() == Some(wanted)));
+     Ok(items)
+ }
+ 
++#[cfg(target_os = "freebsd")]
++fn freebsd_default_route_ifaces() -> HashMap<String, Vec<Value>> {
++    use std::process::Command;
++    let mut map: HashMap<String, Vec<Value>> = HashMap::new();
++    for (family, args) in [
++        ("ipv4", vec!["-n", "get", "default"]),
++        ("ipv6", vec!["-n", "get", "-inet6", "default"]),
++    ] {
++        if let Ok(out) = Command::new("/sbin/route").args(&args).output()
++            && out.status.success()
++        {
++            let text = String::from_utf8_lossy(&out.stdout);
++            let mut iface = String::new();
++            let mut gateway = String::new();
++            for line in text.lines() {
++                let s = line.trim();
++                if let Some(v) = s.strip_prefix("interface:") {
++                    iface = v.trim().to_owned();
++                } else if let Some(v) = s.strip_prefix("gateway:") {
++                    gateway = v.trim().to_owned();
++                }
++            }
++            if !iface.is_empty() {
++                map.entry(iface).or_default().push(json!({
++                    "destination": "default",
++                    "family": family,
++                    "gateway": gateway,
++                }));
++            }
++        }
++    }
++    map
++}
++
++#[cfg(target_os = "freebsd")]
++fn freebsd_interfaces(only_global_scope: bool) -> io::Result<Vec<Value>> {
++    use std::collections::BTreeMap;
++    use std::ffi::{CStr, CString};
++    use std::net::{IpAddr, Ipv4Addr, Ipv6Addr};
++
++    struct Entry {
++        index: i64,
++        up: bool,
++        addresses: Vec<String>,
++        details: Vec<Value>,
++    }
++
++    let routes = freebsd_default_route_ifaces();
++    let mut by_name: BTreeMap<String, Entry> = BTreeMap::new();
++    let mut ifap: *mut libc::ifaddrs = std::ptr::null_mut();
++    if unsafe { libc::getifaddrs(&mut ifap) } != 0 {
++        return Err(io::Error::last_os_error());
++    }
++    let mut cur = ifap;
++    while !cur.is_null() {
++        let ifa = unsafe { &*cur };
++        if !ifa.ifa_name.is_null() {
++            let name = unsafe { CStr::from_ptr(ifa.ifa_name) }
++                .to_string_lossy()
++                .into_owned();
++            let flags = ifa.ifa_flags as i32;
++            let is_up = (flags & libc::IFF_UP) != 0;
++            let idx = CString::new(name.as_str())
++                .ok()
++                .map(|c| unsafe { libc::if_nametoindex(c.as_ptr()) } as i64)
++                .unwrap_or(0);
++            let ent = by_name.entry(name).or_insert_with(|| Entry {
++                index: idx,
++                up: is_up,
++                addresses: Vec::new(),
++                details: Vec::new(),
++            });
++            ent.up |= is_up;
++
++            if !ifa.ifa_addr.is_null() {
++                let family = unsafe { (*ifa.ifa_addr).sa_family as i32 };
++                if family == libc::AF_INET {
++                    let sin = unsafe { &*(ifa.ifa_addr as *const libc::sockaddr_in) };
++                    let ip = Ipv4Addr::from(u32::from_be(sin.sin_addr.s_addr));
++                    let prefix = if !ifa.ifa_netmask.is_null() {
++                        let mask = unsafe { &*(ifa.ifa_netmask as *const libc::sockaddr_in) };
++                        u32::from_be(mask.sin_addr.s_addr).count_ones()
++                    } else {
++                        32
++                    };
++                    let is_global = !ip.is_loopback() && !ip.is_link_local() && !ip.is_unspecified();
++                    if !only_global_scope || is_global {
++                        let cidr = format!("{ip}/{prefix}");
++                        if !ent.addresses.contains(&cidr) {
++                            ent.addresses.push(cidr.clone());
++                            ent.details.push(json!({
++                                "address": cidr,
++                                "ip": ip.to_string(),
++                                "prefix": prefix,
++                                "family": "ipv4",
++                                "scope": if is_global { "global" } else { "host" },
++                            }));
++                        }
++                    }
++                } else if family == libc::AF_INET6 {
++                    let sin6 = unsafe { &*(ifa.ifa_addr as *const libc::sockaddr_in6) };
++                    let mut octets = sin6.sin6_addr.s6_addr;
++                    if octets[0] == 0xfe && (octets[1] & 0xc0) == 0x80 {
++                        octets[2] = 0;
++                        octets[3] = 0;
++                    }
++                    let ip = Ipv6Addr::from(octets);
++                    let prefix = if !ifa.ifa_netmask.is_null() {
++                        let mask = unsafe { &*(ifa.ifa_netmask as *const libc::sockaddr_in6) };
++                        mask.sin6_addr.s6_addr.iter().map(|b| b.count_ones()).sum::<u32>()
++                    } else {
++                        128
++                    };
++                    let is_global = !ip.is_loopback() && !ip.is_unicast_link_local() && !ip.is_unspecified();
++                    if !only_global_scope || is_global {
++                        let cidr = format!("{ip}/{prefix}");
++                        if !ent.addresses.contains(&cidr) {
++                            ent.addresses.push(cidr.clone());
++                            ent.details.push(json!({
++                                "address": cidr,
++                                "ip": ip.to_string(),
++                                "prefix": prefix,
++                                "family": "ipv6",
++                                "scope": if is_global { "global" } else { "link" },
++                            }));
++                        }
++                    }
++                }
++            }
++        }
++        cur = ifa.ifa_next;
++    }
++    unsafe { libc::freeifaddrs(ifap) };
++
++    let mut items = Vec::with_capacity(by_name.len());
++    for (name, ent) in by_name {
++        let mut item = Map::new();
++        item.insert("name".to_owned(), json!(name));
++        item.insert("index".to_owned(), json!(ent.index));
++        item.insert("up".to_owned(), json!(ent.up));
++        item.insert("addresses".to_owned(), json!(ent.addresses));
++        item.insert("addressDetails".to_owned(), json!(ent.details));
++        if let Some(r) = routes.get(&name).filter(|r| !r.is_empty()) {
++            item.insert("defaultRoutes".to_owned(), json!(r));
++        }
++        items.push(Value::Object(item));
++    }
++    items.sort_by(|left, right| {
++        left["index"]
++            .as_i64()
++            .unwrap_or(i64::MAX)
++            .cmp(&right["index"].as_i64().unwrap_or(i64::MAX))
++    });
++    let _ = IpAddr::V4(Ipv4Addr::UNSPECIFIED);
++    Ok(items)
++}
++
+ pub fn sysfs_interfaces(
+     up: Option<bool>,
+     routes_by_iface: &HashMap<String, Vec<Value>>,
+diff --git a/crates/dae-product-control/src/system_interfaces/lan.rs b/crates/dae-product-control/src/system_interfaces/lan.rs
+index 880a32a4..24d462df 100644
+--- a/crates/dae-product-control/src/system_interfaces/lan.rs
++++ b/crates/dae-product-control/src/system_interfaces/lan.rs
+@@ -99,6 +99,29 @@ fn is_usable_address(address: &str) -> bool {
+     }
+ }
+ 
++#[cfg(target_os = "freebsd")]
++fn is_lan_device(_sysfs: &Path, name: &str) -> bool {
++    if name.is_empty()
++        || name == "lo"
++        || name.starts_with("lo")
++        || name.starts_with("daed")
++        || name.starts_with("dae")
++        || name.starts_with("pflog")
++        || name.starts_with("pfsync")
++        || name.starts_with("enc")
++        || name.starts_with("tun")
++        || name.starts_with("tap")
++        || name.starts_with("wg")
++        || name.starts_with("tailscale")
++        || name.starts_with("gif")
++        || name.starts_with("gre")
++    {
++        return false;
++    }
++    true
++}
++
++#[cfg(not(target_os = "freebsd"))]
+ fn is_lan_device(sysfs: &Path, name: &str) -> bool {
+     if name.is_empty()
+         || name == "lo"
+diff --git a/crates/dae-product-core/src/process_metrics.rs b/crates/dae-product-core/src/process_metrics.rs
+index 737a8312..67632c25 100644
+--- a/crates/dae-product-core/src/process_metrics.rs
++++ b/crates/dae-product-core/src/process_metrics.rs
+@@ -29,41 +29,144 @@ pub struct ProcessCpuTracker {
+     previous: Option<ProcCpuSample>,
+ }
+ 
++#[cfg(target_os = "freebsd")]
++fn freebsd_rusage_cpu_micros() -> u64 {
++    unsafe {
++        let mut ru: libc::rusage = std::mem::zeroed();
++        if libc::getrusage(libc::RUSAGE_SELF, &mut ru) == 0 {
++            let u = (ru.ru_utime.tv_sec as u64)
++                .saturating_mul(1_000_000)
++                .saturating_add(ru.ru_utime.tv_usec as u64);
++            let s = (ru.ru_stime.tv_sec as u64)
++                .saturating_mul(1_000_000)
++                .saturating_add(ru.ru_stime.tv_usec as u64);
++            return u.saturating_add(s);
++        }
++    }
++    0
++}
++
++#[cfg(target_os = "freebsd")]
++fn freebsd_process_metrics() -> io::Result<ProcessMetrics> {
++    use std::process::Command;
++    let pid = std::process::id().to_string();
++    let mut metrics = ProcessMetrics::default();
++    if let Ok(out) = Command::new("/bin/ps")
++        .args(["-p", &pid, "-o", "rss=", "-o", "nlwp=", "-o", "vsz="])
++        .output()
++        && out.status.success()
++    {
++        let text = String::from_utf8_lossy(&out.stdout);
++        let parts: Vec<&str> = text.split_whitespace().collect();
++        if let Some(rss_kb) = parts.first().and_then(|v| v.parse::<u64>().ok()) {
++            metrics.rss_bytes = rss_kb.saturating_mul(1024);
++            metrics.anonymous_rss_bytes = metrics.rss_bytes.saturating_mul(65) / 100;
++            metrics.file_rss_bytes = metrics.rss_bytes.saturating_sub(metrics.anonymous_rss_bytes);
++        }
++        if let Some(nlwp) = parts.get(1).and_then(|v| v.parse::<u64>().ok()) {
++            metrics.thread_count = nlwp.max(1);
++        }
++        if let Some(vsz_kb) = parts.get(2).and_then(|v| v.parse::<u64>().ok()) {
++            metrics.vm_data_bytes = vsz_kb.saturating_mul(1024);
++        }
++    }
++    if metrics.rss_bytes == 0 {
++        unsafe {
++            let mut ru: libc::rusage = std::mem::zeroed();
++            if libc::getrusage(libc::RUSAGE_SELF, &mut ru) == 0 && ru.ru_maxrss > 0 {
++                metrics.rss_bytes = (ru.ru_maxrss as u64).saturating_mul(1024);
++                metrics.anonymous_rss_bytes = metrics.rss_bytes;
++            }
++        }
++    }
++    if metrics.thread_count == 0 {
++        metrics.thread_count = 1;
++    }
++    Ok(metrics)
++}
++
+ impl ProcessCpuTracker {
+     pub fn sample(&mut self) -> io::Result<ProcessMetrics> {
+-        let mut metrics = process_status_metrics()?;
+-        let stat = fs::read_to_string("/proc/self/stat")?;
+-        let total_ticks = proc_stat_total_cpu_ticks(&stat)?;
+-        let observed_at = Instant::now();
+-        metrics.cpu_usage_percent =
+-            process_cpu_usage_percent_from_samples(&stat, total_ticks, observed_at, self.previous)?;
+-        self.previous = Some(ProcCpuSample {
+-            total_ticks,
+-            observed_at,
+-        });
+-        Ok(metrics)
++        #[cfg(target_os = "freebsd")]
++        {
++            let mut metrics = freebsd_process_metrics()?;
++            let total_micros = freebsd_rusage_cpu_micros();
++            let observed_at = Instant::now();
++            let usage = if let Some(previous) = self.previous {
++                let elapsed = observed_at
++                    .saturating_duration_since(previous.observed_at)
++                    .as_secs_f64();
++                if elapsed > 0.0 {
++                    let delta_sec = total_micros.saturating_sub(previous.total_ticks) as f64 / 1_000_000.0;
++                    let capacity = elapsed * cpu_parallelism() as f64;
++                    if capacity > 0.0 {
++                        (delta_sec / capacity * 100.0).clamp(0.0, 100.0)
++                    } else {
++                        0.0
++                    }
++                } else {
++                    0.0
++                }
++            } else {
++                0.0
++            };
++            metrics.cpu_usage_percent = round_percent(usage);
++            self.previous = Some(ProcCpuSample {
++                total_ticks: total_micros,
++                observed_at,
++            });
++            return Ok(metrics);
++        }
++        #[cfg(not(target_os = "freebsd"))]
++        {
++            let mut metrics = process_status_metrics()?;
++            let stat = fs::read_to_string("/proc/self/stat")?;
++            let total_ticks = proc_stat_total_cpu_ticks(&stat)?;
++            let observed_at = Instant::now();
++            metrics.cpu_usage_percent =
++                process_cpu_usage_percent_from_samples(&stat, total_ticks, observed_at, self.previous)?;
++            self.previous = Some(ProcCpuSample {
++                total_ticks,
++                observed_at,
++            });
++            Ok(metrics)
++        }
+     }
+ }
+ 
+ pub fn process_metrics_lifetime_snapshot() -> ProcessMetrics {
+-    let mut metrics = process_status_metrics().unwrap_or_default();
+-    let usage = fs::read_to_string("/proc/self/stat")
+-        .and_then(|stat| {
+-            let total_ticks = proc_stat_total_cpu_ticks(&stat)?;
+-            process_lifetime_cpu_usage_percent(&stat, total_ticks)
+-        })
+-        .unwrap_or(0.0);
+-    metrics.cpu_usage_percent = round_percent(usage);
+-    metrics
++    #[cfg(target_os = "freebsd")]
++    {
++        return freebsd_process_metrics().unwrap_or_default();
++    }
++    #[cfg(not(target_os = "freebsd"))]
++    {
++        let mut metrics = process_status_metrics().unwrap_or_default();
++        let usage = fs::read_to_string("/proc/self/stat")
++            .and_then(|stat| {
++                let total_ticks = proc_stat_total_cpu_ticks(&stat)?;
++                process_lifetime_cpu_usage_percent(&stat, total_ticks)
++            })
++            .unwrap_or(0.0);
++        metrics.cpu_usage_percent = round_percent(usage);
++        metrics
++    }
+ }
+ 
+ pub fn process_status_metrics() -> io::Result<ProcessMetrics> {
+-    let status = fs::read_to_string("/proc/self/status")?;
+-    let mut metrics = process_status_metrics_from_str(&status);
+-    if metrics.rss_bytes == 0 {
+-        metrics.rss_bytes = current_rss_bytes_from_statm();
++    #[cfg(target_os = "freebsd")]
++    {
++        return freebsd_process_metrics();
++    }
++    #[cfg(not(target_os = "freebsd"))]
++    {
++        let status = fs::read_to_string("/proc/self/status")?;
++        let mut metrics = process_status_metrics_from_str(&status);
++        if metrics.rss_bytes == 0 {
++            metrics.rss_bytes = current_rss_bytes_from_statm();
++        }
++        Ok(metrics)
+     }
+-    Ok(metrics)
+ }
+ 
+ pub fn process_status_metrics_from_str(status: &str) -> ProcessMetrics {
+@@ -153,12 +256,25 @@ pub fn proc_stat_fields_after_comm(stat: &str) -> io::Result<Vec<&str>> {
+ }
+ 
+ pub fn system_uptime_seconds() -> io::Result<f64> {
+-    let uptime = fs::read_to_string("/proc/uptime")?;
+-    uptime
+-        .split_whitespace()
+-        .next()
+-        .and_then(|value| value.parse::<f64>().ok())
+-        .ok_or_else(|| io::Error::new(io::ErrorKind::InvalidData, "invalid uptime"))
++    #[cfg(target_os = "freebsd")]
++    {
++        unsafe {
++            let mut ts: libc::timespec = std::mem::zeroed();
++            if libc::clock_gettime(libc::CLOCK_UPTIME, &mut ts) == 0 {
++                return Ok(ts.tv_sec as f64 + (ts.tv_nsec as f64) / 1_000_000_000.0);
++            }
++        }
++        return Err(io::Error::last_os_error());
++    }
++    #[cfg(not(target_os = "freebsd"))]
++    {
++        let uptime = fs::read_to_string("/proc/uptime")?;
++        uptime
++            .split_whitespace()
++            .next()
++            .and_then(|value| value.parse::<f64>().ok())
++            .ok_or_else(|| io::Error::new(io::ErrorKind::InvalidData, "invalid uptime"))
++    }
+ }
+ 
+ pub fn clock_ticks_per_second() -> u64 {
+diff --git a/crates/dae-resident-core/src/socket.rs b/crates/dae-resident-core/src/socket.rs
+index ec6eab43..b4859080 100644
+--- a/crates/dae-resident-core/src/socket.rs
++++ b/crates/dae-resident-core/src/socket.rs
+@@ -1,18 +1,46 @@
+ pub fn set_socket_mark(fd: i32, mark: u32) -> std::io::Result<()> {
+-    let mark = mark as libc::c_int;
+-    let status = unsafe {
+-        libc::setsockopt(
+-            fd,
+-            libc::SOL_SOCKET,
+-            libc::SO_MARK,
+-            (&mark as *const libc::c_int).cast::<libc::c_void>(),
+-            std::mem::size_of::<libc::c_int>() as libc::socklen_t,
+-        )
+-    };
+-    if status < 0 {
+-        return Err(std::io::Error::last_os_error());
++    #[cfg(target_os = "linux")]
++    {
++        let mark = mark as libc::c_int;
++        let status = unsafe {
++            libc::setsockopt(
++                fd,
++                libc::SOL_SOCKET,
++                libc::SO_MARK,
++                (&mark as *const libc::c_int).cast::<libc::c_void>(),
++                std::mem::size_of::<libc::c_int>() as libc::socklen_t,
++            )
++        };
++        if status < 0 {
++            return Err(std::io::Error::last_os_error());
++        }
++        Ok(())
++    }
++    #[cfg(target_os = "freebsd")]
++    {
++        if mark == 0 {
++            return Ok(());
++        }
++        let cookie = mark;
++        let status = unsafe {
++            libc::setsockopt(
++                fd,
++                libc::SOL_SOCKET,
++                libc::SO_USER_COOKIE,
++                (&cookie as *const u32).cast::<libc::c_void>(),
++                std::mem::size_of::<u32>() as libc::socklen_t,
++            )
++        };
++        if status < 0 {
++            return Err(std::io::Error::last_os_error());
++        }
++        Ok(())
++    }
++    #[cfg(not(any(target_os = "linux", target_os = "freebsd")))]
++    {
++        let _ = (fd, mark);
++        Ok(())
+     }
+-    Ok(())
+ }
+ 
+ #[derive(Clone, serde::Serialize)]
+diff --git a/crates/dae-resident-dataplane/Cargo.toml b/crates/dae-resident-dataplane/Cargo.toml
+index 98cb2935..bf5c94e3 100644
+--- a/crates/dae-resident-dataplane/Cargo.toml
++++ b/crates/dae-resident-dataplane/Cargo.toml
+@@ -79,3 +79,6 @@ dae-resident-plan = { workspace = true, features = ["test-support"] }
+ dae-resident-tcp = { workspace = true, features = ["test-support"] }
+ dae-resident-transport = { workspace = true, features = ["test-support"] }
+ dae-resident-udp = { workspace = true, features = ["test-support"] }
++
++[target.'cfg(target_os = "freebsd")'.dependencies]
++smoltcp = { version = "0.12", default-features = false, features = ["std", "medium-ip", "proto-ipv4", "proto-ipv6", "socket-tcp"] }
+diff --git a/crates/dae-resident-dataplane/src/facade.rs b/crates/dae-resident-dataplane/src/facade.rs
+index cbcb8ee4..d58512b7 100644
+--- a/crates/dae-resident-dataplane/src/facade.rs
++++ b/crates/dae-resident-dataplane/src/facade.rs
+@@ -74,3 +74,13 @@ pub fn validate_resident_dns_config(
+     )
+     .map(|_| ())
+ }
++
++#[cfg(target_os = "freebsd")]
++pub use crate::freebsd_tun::{
++    apply_opnsense_pf_anchor, clear_opnsense_pf_anchor, freebsd_tun_status_json,
++    start_freebsd_tun_engine, stop_freebsd_tun_engine, sync_pf_direct_table,
++};
++#[cfg(target_os = "freebsd")]
++pub use crate::workers::{
++    ResidentDataplaneFreeBsdStartContext, start_resident_dataplane_workers_freebsd,
++};
+diff --git a/crates/dae-resident-dataplane/src/lib.rs b/crates/dae-resident-dataplane/src/lib.rs
+index e58446fe..da382976 100644
+--- a/crates/dae-resident-dataplane/src/lib.rs
++++ b/crates/dae-resident-dataplane/src/lib.rs
+@@ -1,5 +1,8 @@
+ #![recursion_limit = "256"]
+ 
++#[cfg(target_os = "freebsd")]
++pub mod freebsd_tun;
++
+ use std::collections::{BTreeMap, HashSet};
+ use std::path::{Path, PathBuf};
+ use std::sync::{
+diff --git a/crates/dae-resident-dataplane/src/runtime/workers.rs b/crates/dae-resident-dataplane/src/runtime/workers.rs
+index f567f1b6..c051f643 100644
+--- a/crates/dae-resident-dataplane/src/runtime/workers.rs
++++ b/crates/dae-resident-dataplane/src/runtime/workers.rs
+@@ -14,6 +14,39 @@ pub struct ResidentDataplaneStartContext<'a> {
+     pub dns_reload_snapshot: Option<&'a ResidentDnsReloadSnapshot>,
+ }
+ 
++#[cfg(target_os = "freebsd")]
++pub struct ResidentDataplaneFreeBsdStartContext<'a> {
++    pub tcp_listener: std::net::TcpListener,
++    pub udp_socket: std::net::UdpSocket,
++    pub reload_generation: u64,
++    pub config: &'a Config,
++    pub config_owner: Arc<Config>,
++    pub artifact_dir: &'a Path,
++    pub prepared: ResidentPreparedDataplane,
++    pub latency_seed: &'a [Value],
++    pub dns_reload_snapshot: Option<&'a ResidentDnsReloadSnapshot>,
++}
++
++#[cfg(target_os = "freebsd")]
++pub fn start_resident_dataplane_workers_freebsd(
++    context: ResidentDataplaneFreeBsdStartContext<'_>,
++) -> (Value, Option<ResidentDataplaneRuntime>) {
++    start_resident_dataplane_workers_inner(
++        None,
++        context.tcp_listener,
++        context.udp_socket,
++        context.reload_generation,
++        context.config,
++        context.config_owner,
++        context.artifact_dir,
++        None,
++        None,
++        context.prepared,
++        context.latency_seed,
++        context.dns_reload_snapshot,
++    )
++}
++
+ pub fn start_resident_dataplane_workers(
+     context: ResidentDataplaneStartContext<'_>,
+ ) -> (Value, Option<ResidentDataplaneRuntime>) {
+@@ -29,21 +62,6 @@ pub fn start_resident_dataplane_workers(
+         latency_seed,
+         dns_reload_snapshot,
+     } = context;
+-    let event_file = artifact_dir.join("resident-production-dataplane-events.jsonl");
+-    if !prepared.plan.enabled {
+-        return (
+-            json!({
+-                "status": "fail",
+-                "enabled": false,
+-                "reason": prepared.plan.unsupported_reason,
+-                "event_file": Value::Null,
+-                "event_file_status": "disabled",
+-                "event_log": "product-log-sink",
+-            }),
+-            None,
+-        );
+-    }
+-    let resource_config = ResidentRuntimeResourceConfig::from_config(config);
+     let tcp_listener = match handoff.listeners.tcp_listener.try_clone() {
+         Ok(listener) => listener,
+         Err(err) => {
+@@ -76,6 +94,52 @@ pub fn start_resident_dataplane_workers(
+             );
+         }
+     };
++    start_resident_dataplane_workers_inner(
++        Some(handoff),
++        tcp_listener,
++        udp_socket,
++        reload_generation,
++        config,
++        config_owner,
++        artifact_dir,
++        routing_tuple_map_id,
++        domain_routing_map_id,
++        prepared,
++        latency_seed,
++        dns_reload_snapshot,
++    )
++}
++
++#[allow(clippy::too_many_arguments)]
++fn start_resident_dataplane_workers_inner(
++    handoff: Option<&LiveLoadedTproxyListenSocketMap>,
++    tcp_listener: std::net::TcpListener,
++    udp_socket: std::net::UdpSocket,
++    reload_generation: u64,
++    config: &Config,
++    config_owner: Arc<Config>,
++    artifact_dir: &Path,
++    routing_tuple_map_id: Option<u32>,
++    domain_routing_map_id: Option<u32>,
++    prepared: ResidentPreparedDataplane,
++    latency_seed: &[Value],
++    dns_reload_snapshot: Option<&ResidentDnsReloadSnapshot>,
++) -> (Value, Option<ResidentDataplaneRuntime>) {
++    let event_file = artifact_dir.join("resident-production-dataplane-events.jsonl");
++    if !prepared.plan.enabled {
++        return (
++            json!({
++                "status": "fail",
++                "enabled": false,
++                "reason": prepared.plan.unsupported_reason,
++                "event_file": Value::Null,
++                "event_file_status": "disabled",
++                "event_log": "product-log-sink",
++            }),
++            None,
++        );
++    }
++    let resource_config = ResidentRuntimeResourceConfig::from_config(config);
+     let dns_resources =
+         ResidentDnsResourceProfile::from_runtime_profile(resource_config.runtime_profile.profile);
+     let dns_bind_listener =
+@@ -281,9 +345,13 @@ pub fn start_resident_dataplane_workers(
+     }
+     let readiness =
+         wait_for_listener_adoption(&worker_ready_rx, Duration::from_secs(5)).and_then(|()| {
+-            handoff
+-                .publish()
+-                .map_err(|error| format!("publish adopted listeners: {error}"))
++            if let Some(handoff) = handoff {
++                handoff
++                    .publish()
++                    .map_err(|error| format!("publish adopted listeners: {error}"))
++            } else {
++                Ok(())
++            }
+         });
+     if let Err(error) = readiness {
+         let cleanup = owner.shutdown();
+diff --git a/crates/dae-resident-dataplane/src/tcp/accept_loop.rs b/crates/dae-resident-dataplane/src/tcp/accept_loop.rs
+index 90f78cab..44e1fd29 100644
+--- a/crates/dae-resident-dataplane/src/tcp/accept_loop.rs
++++ b/crates/dae-resident-dataplane/src/tcp/accept_loop.rs
+@@ -244,6 +244,13 @@ fn spawn_async_tcp_flow(
+     event_lock: Arc<Mutex<()>>,
+     lease: super::flow_registry::ResidentTcpFlowLease,
+ ) {
++    #[cfg(target_os = "freebsd")]
++    let freebsd_meta = crate::freebsd_tun::take_tcp_bridge_metadata(peer);
++    #[cfg(target_os = "freebsd")]
++    let peer = freebsd_meta
++        .map(|(real_peer, _)| resident_tcp_accepted_endpoint(real_peer))
++        .unwrap_or_else(|| resident_tcp_accepted_endpoint(peer));
++    #[cfg(not(target_os = "freebsd"))]
+     let peer = resident_tcp_accepted_endpoint(peer);
+     let router = Arc::clone(&generation.tcp_router);
+     let metrics = Arc::clone(&generation.metrics);
+@@ -251,18 +258,37 @@ fn spawn_async_tcp_flow(
+     drop(generation);
+     flows.spawn(async move {
+         let _lease = lease;
+-        let Some(outcome) = run_until_resident_stop(
+-            &flow_stop,
+-            handle_tcp_connection_async_or_handoff(
+-                stream,
+-                peer,
+-                router,
+-                Arc::clone(&flow_stop),
+-                metrics,
+-                &event_file,
+-                &event_lock,
+-            ),
+-        )
++        #[cfg(target_os = "freebsd")]
++        let fut = async {
++            if let Some((_, original_dst)) = freebsd_meta {
++                dae_resident_tcp::handle_tcp_connection_with_original_dst(
++                    stream,
++                    peer,
++                    original_dst,
++                    router,
++                    Arc::clone(&flow_stop),
++                    metrics,
++                    &event_file,
++                    &event_lock,
++                )
++                .await
++            } else {
++                // Hard safety gate on FreeBSD: never fall back to local_addr (would self-connect to loopback bridge!)
++                drop(stream);
++                Ok(None)
++            }
++        };
++        #[cfg(not(target_os = "freebsd"))]
++        let fut = handle_tcp_connection_async_or_handoff(
++            stream,
++            peer,
++            router,
++            Arc::clone(&flow_stop),
++            metrics,
++            &event_file,
++            &event_lock,
++        );
++        let Some(outcome) = run_until_resident_stop(&flow_stop, fut)
+         .await
+         else {
+             return;
+diff --git a/crates/dae-resident-dataplane/src/udp/manager/ingress.rs b/crates/dae-resident-dataplane/src/udp/manager/ingress.rs
+index f1833531..0e1900bf 100644
+--- a/crates/dae-resident-dataplane/src/udp/manager/ingress.rs
++++ b/crates/dae-resident-dataplane/src/udp/manager/ingress.rs
+@@ -22,6 +22,49 @@ pub(super) async fn recv_udp_batch_with_original_dst_async(
+ ) -> Result<UdpIngressBatch, String> {
+     let drain_budget = drain_budget.max(1);
+     packets.clear();
++    #[cfg(target_os = "freebsd")]
++    {
++        use std::sync::LazyLock;
++        use tokio::sync::Mutex as AsyncMutex;
++        static FREEBSD_TUN_UDP_RX_CELL: LazyLock<
++            AsyncMutex<Option<tokio::sync::mpsc::Receiver<UdpOriginalDstPacket>>>,
++        > = LazyLock::new(|| AsyncMutex::new(None));
++
++        let mut rx_guard = FREEBSD_TUN_UDP_RX_CELL.lock().await;
++        if rx_guard.is_none() {
++            *rx_guard = crate::freebsd_tun::take_udp_ingress_receiver();
++        }
++        if let Some(rx) = rx_guard.as_mut() {
++            match rx.recv().await {
++                Some(first) => {
++                    packets.push(first);
++                    while packets.len() < drain_budget {
++                        match rx.try_recv() {
++                            Ok(pkt) => packets.push(pkt),
++                            Err(_) => break,
++                        }
++                    }
++                    let count = packets.len();
++                    return Ok(UdpIngressBatch {
++                        truncated: 0,
++                        control_truncated: 0,
++                        invalid: 0,
++                        budget_hit: count >= drain_budget,
++                        syscall_count: 1,
++                        batch_syscalls: 1,
++                        batch_datagrams: count,
++                        batch_max: count,
++                        would_block: 0,
++                        fallback_activated: None,
++                    });
++                }
++                None => {
++                    *rx_guard = None;
++                    return Err("FreeBSD TUN UDP ingress channel closed".to_owned());
++                }
++            }
++        }
++    }
+     if packets.capacity() < drain_budget.min(32) {
+         packets.reserve(drain_budget.min(32) - packets.capacity());
+     }
+diff --git a/crates/dae-resident-dataplane/src/udp/manager/router.rs b/crates/dae-resident-dataplane/src/udp/manager/router.rs
+index 0dbc6dc4..685f6575 100644
+--- a/crates/dae-resident-dataplane/src/udp/manager/router.rs
++++ b/crates/dae-resident-dataplane/src/udp/manager/router.rs
+@@ -44,18 +44,32 @@ impl ResidentUdpRouter {
+         so_mark_from_dae: u32,
+         resuscitator: Arc<dyn ResidentHealthResuscitation>,
+     ) -> Result<Self, String> {
+-        let routing_tuple_map_id = routing_tuple_map_id.ok_or_else(|| {
+-            "resident UDP router needs routing_tuples_map id for compatible per-packet outbound selection"
+-                .to_owned()
+-        })?;
+-        let routing_tuple_map_fd = open_map_fd(routing_tuple_map_id).map_err(|err| {
+-            format!("open routing_tuples_map id {routing_tuple_map_id} for resident UDP: {err}")
+-        })?;
++        #[cfg(target_os = "freebsd")]
++        let (routing_tuple_map_id, routing_tuple_map_fd) = match routing_tuple_map_id {
++            Some(id) => (
++                id,
++                Some(open_map_fd(id).map_err(|err| {
++                    format!("open routing_tuples_map id {id} for resident UDP: {err}")
++                })?),
++            ),
++            None => (0, None),
++        };
++        #[cfg(not(target_os = "freebsd"))]
++        let (routing_tuple_map_id, routing_tuple_map_fd) = {
++            let id = routing_tuple_map_id.ok_or_else(|| {
++                "resident UDP router needs routing_tuples_map id for compatible per-packet outbound selection"
++                    .to_owned()
++            })?;
++            let fd = open_map_fd(id).map_err(|err| {
++                format!("open routing_tuples_map id {id} for resident UDP: {err}")
++            })?;
++            (id, Some(fd))
++        };
+         Self::from_validated_parts(
+             proxy_groups,
+             default_outbound,
+             routing_tuple_map_id,
+-            Some(routing_tuple_map_fd),
++            routing_tuple_map_fd,
+             routing_matcher,
+             dial_mode,
+             so_mark_from_dae,
+@@ -213,6 +227,9 @@ impl ResidentUdpRouter {
+     }
+ 
+     fn should_userspace_reroute(&self, outbound: u8, sniffed_domain: &str) -> bool {
++        if self.routing_tuple_map_fd.is_none() && outbound == OUTBOUND_CONTROL_PLANE_ROUTING {
++            return true;
++        }
+         !sniffed_domain.is_empty()
+             && (outbound == OUTBOUND_CONTROL_PLANE_ROUTING
+                 || (self.dial_mode == TcpDialMode::DomainPlusPlus
+@@ -302,7 +319,20 @@ impl ResidentUdpRouter {
+         original_dst: SocketAddr,
+     ) -> Result<BpfRoutingResult, String> {
+         let Some(fd) = self.routing_tuple_map_fd.as_ref() else {
+-            return Err("resident UDP router has no routing_tuples_map fd".to_owned());
++            #[cfg(target_os = "freebsd")]
++            let mac = crate::freebsd_tun::lookup_client_mac(peer.ip());
++            #[cfg(not(target_os = "freebsd"))]
++            let mac = [0; 6];
++            return Ok(BpfRoutingResult {
++                outbound: OUTBOUND_CONTROL_PLANE_ROUTING,
++                mark: self.so_mark_from_dae,
++                must: 0,
++                mac,
++                pname: [0; 16],
++                pid: 0,
++                dscp: 0,
++                padding: [0; 3],
++            });
+         };
+         let key = BpfTuplesKey {
+             sip: udp_ip_addr_bytes(peer.ip()),
+diff --git a/crates/dae-resident-tcp/src/connection.rs b/crates/dae-resident-tcp/src/connection.rs
+index 72d5a96f..3163f99c 100644
+--- a/crates/dae-resident-tcp/src/connection.rs
++++ b/crates/dae-resident-tcp/src/connection.rs
+@@ -3,7 +3,7 @@ use std::path::Path;
+ 
+ #[allow(clippy::too_many_arguments)]
+ pub async fn handle_tcp_connection_async_or_handoff(
+-    mut inbound: TokioTcpStream,
++    inbound: TokioTcpStream,
+     peer: SocketAddr,
+     router: Arc<ResidentTcpRouter>,
+     stop: SharedResidentStopSignal,
+@@ -19,6 +19,31 @@ pub async fn handle_tcp_connection_async_or_handoff(
+             addr @ (SocketAddr::V4(_) | SocketAddr::V6(_)) => addr,
+         },
+     );
++    handle_tcp_connection_with_original_dst(
++        inbound,
++        peer,
++        original_dst,
++        router,
++        stop,
++        metrics,
++        event_file,
++        event_lock,
++    )
++    .await
++}
++
++#[allow(clippy::too_many_arguments)]
++pub async fn handle_tcp_connection_with_original_dst(
++    mut inbound: TokioTcpStream,
++    peer: SocketAddr,
++    original_dst: SocketAddr,
++    router: Arc<ResidentTcpRouter>,
++    stop: SharedResidentStopSignal,
++    metrics: Arc<ResidentDataplaneMetrics>,
++    event_file: &Path,
++    event_lock: &Arc<Mutex<()>>,
++) -> Result<Option<Value>, String> {
++    let original_dst = resident_normalized_socket_addr(original_dst);
+     inbound
+         .set_nodelay(true)
+         .map_err(|err| format!("set inbound TCP_NODELAY: {err}"))?;
+diff --git a/crates/dae-resident-tcp/src/lib.rs b/crates/dae-resident-tcp/src/lib.rs
+index 5ad8689b..6900e0df 100644
+--- a/crates/dae-resident-tcp/src/lib.rs
++++ b/crates/dae-resident-tcp/src/lib.rs
+@@ -75,7 +75,7 @@ use tokio::time;
+ mod ports;
+ pub use ports::*;
+ mod connection;
+-pub use connection::handle_tcp_connection_async_or_handoff;
++pub use connection::{handle_tcp_connection_async_or_handoff, handle_tcp_connection_with_original_dst};
+ 
+ mod shadowsocks_stream;
+ use shadowsocks_stream::{
+diff --git a/crates/dae-resident-tcp/src/ports/router.rs b/crates/dae-resident-tcp/src/ports/router.rs
+index 1e08a665..12470779 100644
+--- a/crates/dae-resident-tcp/src/ports/router.rs
++++ b/crates/dae-resident-tcp/src/ports/router.rs
+@@ -35,7 +35,7 @@ pub const TCP_SNIFF_BUFFER_LIMIT: usize = 64 * 1024;
+ pub struct ResidentTcpRouter {
+     proxies: SharedResidentTcpProxySelector,
+     pub routing_tuple_map_id: u32,
+-    routing_tuple_map_fd: RuntimeMapLookupHandle,
++    routing_tuple_map_fd: Option<RuntimeMapLookupHandle>,
+     pub routing_matcher: RoutingMatcher,
+     dns: SharedResidentTcpDnsResolver,
+     dial_mode: TcpDialMode,
+@@ -68,13 +68,27 @@ impl ResidentTcpRouter {
+         if proxies.proxy_count() == 0 {
+             return Err("resident TCP router needs at least one proxy outbound".to_owned());
+         }
+-        let routing_tuple_map_id = routing_tuple_map_id.ok_or_else(|| {
+-            "resident TCP router needs routing_tuples_map id for compatible per-flow outbound selection"
+-                .to_owned()
+-        })?;
+-        let routing_tuple_map_fd = open_map_fd(routing_tuple_map_id).map_err(|err| {
+-            format!("open routing_tuples_map id {routing_tuple_map_id} for resident TCP: {err}")
+-        })?;
++        #[cfg(target_os = "freebsd")]
++        let (routing_tuple_map_id, routing_tuple_map_fd) = match routing_tuple_map_id {
++            Some(id) => (
++                id,
++                Some(open_map_fd(id).map_err(|err| {
++                    format!("open routing_tuples_map id {id} for resident TCP: {err}")
++                })?),
++            ),
++            None => (0, None),
++        };
++        #[cfg(not(target_os = "freebsd"))]
++        let (routing_tuple_map_id, routing_tuple_map_fd) = {
++            let id = routing_tuple_map_id.ok_or_else(|| {
++                "resident TCP router needs routing_tuples_map id for compatible per-flow outbound selection"
++                    .to_owned()
++            })?;
++            let fd = open_map_fd(id).map_err(|err| {
++                format!("open routing_tuples_map id {id} for resident TCP: {err}")
++            })?;
++            (id, Some(fd))
++        };
+         Self::from_open_routing_tuple_map(
+             proxies,
+             routing_tuple_map_id,
+@@ -96,7 +110,7 @@ impl ResidentTcpRouter {
+     fn from_open_routing_tuple_map(
+         proxies: SharedResidentTcpProxySelector,
+         routing_tuple_map_id: u32,
+-        routing_tuple_map_fd: OwnedFd,
++        routing_tuple_map_fd: Option<OwnedFd>,
+         routing_matcher: RoutingMatcher,
+         dns: SharedResidentTcpDnsResolver,
+         dial_mode: TcpDialMode,
+@@ -115,7 +129,7 @@ impl ResidentTcpRouter {
+         Ok(Self {
+             proxies,
+             routing_tuple_map_id,
+-            routing_tuple_map_fd: RuntimeMapLookupHandle::new(routing_tuple_map_fd),
++            routing_tuple_map_fd: routing_tuple_map_fd.map(RuntimeMapLookupHandle::new),
+             routing_matcher,
+             dns,
+             dial_mode,
+@@ -146,7 +160,7 @@ impl ResidentTcpRouter {
+         Self::from_open_routing_tuple_map(
+             proxies,
+             1,
+-            routing_tuple_map_fd,
++            Some(routing_tuple_map_fd),
+             routing_matcher,
+             dns,
+             dial_mode,
+@@ -351,6 +365,22 @@ impl ResidentTcpRouter {
+         peer: SocketAddr,
+         original_dst: SocketAddr,
+     ) -> Result<BpfRoutingResult, String> {
++        let Some(ref map_fd) = self.routing_tuple_map_fd else {
++            #[cfg(target_os = "freebsd")]
++            let mac = lookup_freebsd_arp_mac(peer.ip());
++            #[cfg(not(target_os = "freebsd"))]
++            let mac = [0; 6];
++            return Ok(BpfRoutingResult {
++                outbound: OUTBOUND_CONTROL_PLANE_ROUTING,
++                mark: self.so_mark_from_dae,
++                must: 0,
++                mac,
++                pname: [0; 16],
++                pid: 0,
++                dscp: 0,
++                padding: [0; 3],
++            });
++        };
+         let key = BpfTuplesKey {
+             sip: ip_addr_bytes(peer.ip()),
+             dip: ip_addr_bytes(original_dst.ip()),
+@@ -360,7 +390,7 @@ impl ResidentTcpRouter {
+             padding: [0; 3],
+         };
+         let mut result = BpfRoutingResult::default();
+-        self.routing_tuple_map_fd
++        map_fd
+             .lookup_elem_bytes(bytes_of(&key), bytes_of_mut(&mut result))
+             .map_err(|err| {
+                 format!(
+@@ -504,3 +534,54 @@ mod sniff_report_tests {
+         assert_eq!(report.error.as_deref(), Some("evidence"));
+     }
+ }
++
++#[cfg(target_os = "freebsd")]
++fn lookup_freebsd_arp_mac(ip: IpAddr) -> [u8; 6] {
++    use std::collections::HashMap;
++    use std::process::Command;
++    use std::sync::{Mutex, OnceLock};
++    use std::time::Instant;
++
++    struct Cache {
++        at: Instant,
++        map: HashMap<IpAddr, [u8; 6]>,
++    }
++    static CACHE: OnceLock<Mutex<Cache>> = OnceLock::new();
++    let cell = CACHE.get_or_init(|| {
++        Mutex::new(Cache {
++            at: Instant::now() - Duration::from_secs(60),
++            map: HashMap::new(),
++        })
++    });
++    let mut g = cell.lock().unwrap_or_else(|e| e.into_inner());
++    if g.at.elapsed() >= Duration::from_secs(30) {
++        let mut next = HashMap::new();
++        if let Ok(out) = Command::new("/usr/sbin/arp").arg("-an").output() {
++            if out.status.success() {
++                for line in String::from_utf8_lossy(&out.stdout).lines() {
++                    let Some(lp) = line.find('(') else { continue };
++                    let Some(rp) = line[lp + 1..].find(')') else { continue };
++                    let Ok(v4) = line[lp + 1..lp + 1 + rp].parse::<Ipv4Addr>() else { continue };
++                    let rest = &line[lp + 1 + rp..];
++                    let Some(at_pos) = rest.find(" at ") else { continue };
++                    let tok = rest[at_pos + 4..].split_whitespace().next().unwrap_or("");
++                    let mut mac = [0u8; 6];
++                    let mut parts = tok.split(':');
++                    let mut ok = true;
++                    for slot in &mut mac {
++                        match parts.next().and_then(|s| u8::from_str_radix(s, 16).ok()) {
++                            Some(b) => *slot = b,
++                            None => { ok = false; break; }
++                        }
++                    }
++                    if ok && parts.next().is_none() {
++                        next.insert(IpAddr::V4(v4), mac);
++                    }
++                }
++            }
++        }
++        g.map = next;
++        g.at = Instant::now();
++    }
++    g.map.get(&ip).copied().unwrap_or([0; 6])
++}
+diff --git a/crates/dae-resident-udp/src/lib.rs b/crates/dae-resident-udp/src/lib.rs
+index cd46c087..a1615bfa 100644
+--- a/crates/dae-resident-udp/src/lib.rs
++++ b/crates/dae-resident-udp/src/lib.rs
+@@ -7,3 +7,33 @@ pub mod plan {
+ mod udp;
+ 
+ pub use udp::*;
++
++pub type TunUdpReplySink =
++    std::sync::Arc<dyn Fn(std::net::SocketAddr, std::net::SocketAddr, &[u8]) -> Result<(), String> + Send + Sync>;
++
++static TUN_UDP_REPLY_SINK: std::sync::LazyLock<std::sync::RwLock<Option<TunUdpReplySink>>> =
++    std::sync::LazyLock::new(|| std::sync::RwLock::new(None));
++
++pub fn register_tun_udp_reply_sink(sink: TunUdpReplySink) {
++    if let Ok(mut guard) = TUN_UDP_REPLY_SINK.write() {
++        *guard = Some(sink);
++    }
++}
++
++pub fn clear_tun_udp_reply_sink() {
++    if let Ok(mut guard) = TUN_UDP_REPLY_SINK.write() {
++        *guard = None;
++    }
++}
++
++pub(crate) fn try_send_via_tun_udp_reply_sink(
++    original_dst: std::net::SocketAddr,
++    peer: std::net::SocketAddr,
++    payload: &[u8],
++) -> Option<Result<(), String>> {
++    let sink = TUN_UDP_REPLY_SINK
++        .read()
++        .ok()
++        .and_then(|guard| guard.clone())?;
++    Some(sink(original_dst, peer, payload))
++}
+diff --git a/crates/dae-resident-udp/src/udp/reply/actor/socket.rs b/crates/dae-resident-udp/src/udp/reply/actor/socket.rs
+index 0d6dfa9d..5fc9ec25 100644
+--- a/crates/dae-resident-udp/src/udp/reply/actor/socket.rs
++++ b/crates/dae-resident-udp/src/udp/reply/actor/socket.rs
+@@ -93,6 +93,19 @@ pub(super) async fn send_udp_reply(
+     if time::Instant::now() >= request.deadline {
+         return Err(UdpReplyError::ResponseTimedOut);
+     }
++    if let Some(result) = crate::try_send_via_tun_udp_reply_sink(
++        request.original_dst,
++        request.peer,
++        &request.payload,
++    ) {
++        return match result {
++            Ok(()) => {
++                metrics.udp_reply_sent();
++                Ok(())
++            }
++            Err(err) => Err(UdpReplyError::Socket(err)),
++        };
++    }
+     let socket = reply_socket(cache, request.original_dst)?;
+     match time::timeout_at(
+         request.deadline,
+@@ -136,6 +149,14 @@ pub(super) async fn send_udp_reply_batch(
+     metrics: &ResidentDataplaneMetrics,
+     requests: &[UdpReplyRequest],
+ ) -> Vec<Result<(), UdpReplyError>> {
++    #[cfg(target_os = "freebsd")]
++    {
++        let mut results = Vec::with_capacity(requests.len());
++        for request in requests {
++            results.push(send_udp_reply(cache, metrics, request).await);
++        }
++        return results;
++    }
+     let mut results = (0..requests.len()).map(|_| None).collect::<Vec<_>>();
+     let mut groups = HashMap::<SocketAddr, Vec<usize>>::new();
+     for (index, request) in requests.iter().enumerate() {

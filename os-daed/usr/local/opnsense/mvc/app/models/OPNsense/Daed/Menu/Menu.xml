@@ -1,0 +1,5 @@
+<menu>
+    <Services>
+        <Daed cssClass="fa fa-bolt fa-fw" VisibleName="Rust DAED" order="24" url="/ui/daed"/>
+    </Services>
+</menu>

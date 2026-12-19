@@ -1,0 +1,172 @@
+#!/bin/sh
+
+# PROVIDE: daed
+# REQUIRE: NETWORKING SERVERS
+# KEYWORD: shutdown
+
+. /etc/rc.subr
+
+name="daed"
+rcvar="daed_enable"
+
+load_rc_config $name
+: ${daed_enable:="NO"}
+
+daed_pidfile="/var/run/daed/daed.pid"
+watchdog_pidfile="/var/run/daed/watchdog.pid"
+stop_flag="/var/run/daed/stopping"
+daed_bin="/usr/local/bin/daed"
+envfile="/usr/local/etc/daed/daed.env"
+helper="/usr/local/libexec/daed/daed-helper.py"
+watchdog="/usr/local/libexec/daed/daed-watchdog.sh"
+
+extra_commands="reload"
+start_cmd="daed_start"
+stop_cmd="daed_stop"
+reload_cmd="daed_reload"
+status_cmd="daed_status"
+
+load_daed_env() {
+    if [ -f "$envfile" ]; then
+        set -a
+        . "$envfile"
+        set +a
+    fi
+    : ${DAED_LISTEN_ADDR:="0.0.0.0"}
+    : ${DAED_LISTEN_PORT:="2023"}
+    : ${DAED_TUN_MTU:="1500"}
+    : ${DAED_PF_GEOIP_CN:="1"}
+    : ${DAED_PF_TABLE_NAME:="daed_direct"}
+    : ${DAE_LOCATION_ASSET:="/usr/local/share/dae"}
+    if [ -z "${SSL_CERT_FILE:-}" ] && [ -f /usr/local/share/certs/ca-root-nss.crt ]; then
+        SSL_CERT_FILE="/usr/local/share/certs/ca-root-nss.crt"
+    fi
+    : ${SSL_CERT_DIR:="/etc/ssl/certs"}
+    export DAED_TUN_MTU DAED_PF_GEOIP_CN DAED_PF_EXTRA_DIRECT DAED_PF_TABLE_NAME DAE_LOCATION_ASSET SSL_CERT_FILE SSL_CERT_DIR
+}
+
+daed_is_running() {
+    if [ -f "$daed_pidfile" ]; then
+        local p
+        p=$(cat "$daed_pidfile" 2>/dev/null)
+        if [ -n "$p" ] && kill -0 "$p" 2>/dev/null; then
+            return 0
+        fi
+    fi
+    return 1
+}
+
+daed_start() {
+    load_daed_env
+    mkdir -p /var/run/daed /var/log/daed /usr/local/etc/daed /usr/local/share/dae
+    if daed_is_running; then
+        local ready_json
+        ready_json=$("$daed_bin" wait-ready --control /var/run/daed/control.sock --timeout 2s --json 2>/dev/null || true)
+        if printf '%s' "$ready_json" | grep -q '"runtimeRunning":[[:space:]]*true'; then
+            if [ -x "$helper" ]; then
+                "$helper" apply-pf >/dev/null 2>&1 || true
+            fi
+            echo "daed is already running (pid $(cat $daed_pidfile))."
+            return 0
+        fi
+        # 进程处于待机态（用户在内部关过开关），先停服并置 running=1 再拉起核心
+        daed_stop >/dev/null 2>&1 || true
+    fi
+    if [ -x "$helper" ]; then
+        "$helper" backup-db >/dev/null 2>&1 || true
+        "$helper" set-db-running 1 >/dev/null 2>&1 || true
+    fi
+    rm -f "$stop_flag" /var/run/daed/control.sock
+    if [ -x "$watchdog" ]; then
+        /usr/sbin/daemon -f "$watchdog"
+    else
+        /usr/sbin/daemon -f -p "$daed_pidfile" -o /var/log/daed/daed.log \
+            "$daed_bin" run \
+            -c /usr/local/etc/daed \
+            --listen "${DAED_LISTEN_ADDR}:${DAED_LISTEN_PORT}" \
+            --web-root /usr/local/share/daed/web \
+            --control /var/run/daed/control.sock
+    fi
+
+    # 等待就绪后再加载 PF 锚点，彻底避免启动期间客户端黑洞
+    local w=0
+    while [ $w -lt 20 ] && [ ! -S /var/run/daed/control.sock ]; do
+        sleep 0.25
+        w=$((w + 1))
+    done
+    "$daed_bin" wait-ready --control /var/run/daed/control.sock --timeout 20s >/dev/null 2>&1 || true
+    if [ -x "$helper" ]; then
+        "$helper" apply-pf || true
+    fi
+    echo "daed started."
+}
+
+daed_stop() {
+    mkdir -p /var/run/daed
+    touch "$stop_flag"
+    # 停服前先清 PF 锚点，1 秒无缝恢复原生直连不丢包
+    if [ -x "$helper" ]; then
+        "$helper" clear-pf >/dev/null 2>&1 || true
+    else
+        /sbin/pfctl -a daed -F all >/dev/null 2>&1 || true
+    fi
+    # 先停看门狗防止其自动拉起
+    if [ -f "$watchdog_pidfile" ]; then
+        local wp
+        wp=$(cat "$watchdog_pidfile" 2>/dev/null || true)
+        if [ -n "$wp" ] && kill -0 "$wp" 2>/dev/null; then
+            kill "$wp" 2>/dev/null || true
+            local j=0
+            while [ $j -lt 20 ] && kill -0 "$wp" 2>/dev/null; do
+                sleep 0.2
+                j=$((j + 1))
+            done
+            if kill -0 "$wp" 2>/dev/null; then
+                kill -9 "$wp" 2>/dev/null || true
+            fi
+        fi
+    fi
+    if daed_is_running; then
+        local p
+        p=$(cat "$daed_pidfile")
+        kill "$p" 2>/dev/null || true
+        local i=0
+        while [ $i -lt 30 ] && kill -0 "$p" 2>/dev/null; do
+            sleep 0.2
+            i=$((i + 1))
+        done
+        if kill -0 "$p" 2>/dev/null; then
+            kill -9 "$p" 2>/dev/null || true
+        fi
+    fi
+    rm -f "$daed_pidfile" "$watchdog_pidfile" "$stop_flag" /var/run/daed/control.sock
+    /sbin/ifconfig daed0 destroy >/dev/null 2>&1 || true
+    echo "daed stopped."
+}
+
+daed_reload() {
+    load_daed_env
+    if [ -x "$helper" ]; then
+        "$helper" backup-db >/dev/null 2>&1 || true
+    fi
+    if ! daed_is_running; then
+        daed_start
+        return $?
+    fi
+    "$daed_bin" reload --control /var/run/daed/control.sock --timeout 30s >/dev/null 2>&1 || true
+    if [ -x "$helper" ]; then
+        "$helper" apply-pf || true
+    fi
+    echo "daed reloaded."
+}
+
+daed_status() {
+    if daed_is_running; then
+        echo "daed is running as pid $(cat $daed_pidfile)."
+        return 0
+    fi
+    echo "daed is not running."
+    return 1
+}
+
+run_rc_command "$1"

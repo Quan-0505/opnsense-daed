@@ -1,0 +1,9 @@
+<acl>
+    <page-services-daed>
+        <name>Services: Rust DAED Transparent Proxy</name>
+        <patterns>
+            <pattern>ui/daed/*</pattern>
+            <pattern>api/daed/*</pattern>
+        </patterns>
+    </page-services-daed>
+</acl>

@@ -1,0 +1,3 @@
+rc.conf.d:/usr/local/etc/rc.conf.d/daed
+daed.env:/usr/local/etc/daed/daed.env
+lighttpd.conf:/usr/local/etc/lighttpd_webgui/conf.d/daed.conf

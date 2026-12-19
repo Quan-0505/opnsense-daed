@@ -1,0 +1,10 @@
+* text=auto eol=lf
+*.sh text eol=lf
+*.py text eol=lf
+*.php text eol=lf
+*.inc text eol=lf
+*.volt text eol=lf
+*.rs text eol=lf
+*.patch text eol=lf
+*.pkg binary
+*.tar.gz binary
