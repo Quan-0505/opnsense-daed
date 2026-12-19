@@ -193,6 +193,509 @@ def build_pf_anchor_lines(env, ifaces, pf_table_file=PF_TABLE_FILE):
     return lines
 
 
+# 主流服务器/软路由高速网卡精确 PCI Device ID 数据库 (vendor_id, device_id) -> (型号名, 是否 SR-IOV VF)
+NIC_PCI_MODELS = {
+    # NVIDIA / Mellanox ConnectX 全系
+    ("0x15b3", "0x1003"): ("NVIDIA ConnectX-3 (10/40GbE)", False),
+    ("0x15b3", "0x1007"): ("NVIDIA ConnectX-3 Pro (10/40GbE)", False),
+    ("0x15b3", "0x1013"): ("NVIDIA ConnectX-4 (100GbE)", False),
+    ("0x15b3", "0x1014"): ("NVIDIA ConnectX-4 SR-IOV VF", True),
+    ("0x15b3", "0x1015"): ("NVIDIA ConnectX-4 Lx (10/25GbE)", False),
+    ("0x15b3", "0x1016"): ("NVIDIA ConnectX-4 Lx SR-IOV VF", True),
+    ("0x15b3", "0x1017"): ("NVIDIA ConnectX-5 (25/100GbE)", False),
+    ("0x15b3", "0x1018"): ("NVIDIA ConnectX-5 SR-IOV VF", True),
+    ("0x15b3", "0x1019"): ("NVIDIA ConnectX-5 Ex (100GbE)", False),
+    ("0x15b3", "0x101a"): ("NVIDIA ConnectX-5 Ex SR-IOV VF", True),
+    ("0x15b3", "0x101b"): ("NVIDIA ConnectX-6 (100/200GbE)", False),
+    ("0x15b3", "0x101c"): ("NVIDIA ConnectX-6 SR-IOV VF", True),
+    ("0x15b3", "0x101d"): ("NVIDIA ConnectX-6 Dx (10/25/100GbE)", False),
+    ("0x15b3", "0x101e"): ("NVIDIA ConnectX-6 / 6 Dx SR-IOV VF", True),
+    ("0x15b3", "0x101f"): ("NVIDIA ConnectX-6 Lx (25GbE)", False),
+    ("0x15b3", "0x1021"): ("NVIDIA ConnectX-7 (200/400GbE)", False),
+    # Intel 10GbE 82599 / X520 / X540 / X550 / X552 / X553 (ix / ixv)
+    ("0x8086", "0x10fb"): ("Intel 82599ES / X520 (10GbE SFP+)", False),
+    ("0x8086", "0x10fc"): ("Intel 82599 / X520-T2 (10GbE)", False),
+    ("0x8086", "0x154d"): ("Intel X520-DA2 (10GbE SFP+)", False),
+    ("0x8086", "0x1528"): ("Intel X540-AT2 (10GBASE-T)", False),
+    ("0x8086", "0x1563"): ("Intel X550 / X550-T2 (10GBASE-T)", False),
+    ("0x8086", "0x15d1"): ("Intel X550-T1 (10GBASE-T)", False),
+    ("0x8086", "0x15aa"): ("Intel X552 Backplane (10GbE)", False),
+    ("0x8086", "0x15ab"): ("Intel X552 KR (10GbE)", False),
+    ("0x8086", "0x15ac"): ("Intel X552 SFP+ (10GbE)", False),
+    ("0x8086", "0x15ad"): ("Intel X552 10GBASE-T", False),
+    ("0x8086", "0x15c2"): ("Intel X553 Backplane (10GbE)", False),
+    ("0x8086", "0x15c4"): ("Intel X553 SFP+ (10GbE)", False),
+    ("0x8086", "0x15ce"): ("Intel X553 10GBASE-T", False),
+    ("0x8086", "0x10ed"): ("Intel 82599 / X520 SR-IOV VF", True),
+    ("0x8086", "0x1515"): ("Intel X540 SR-IOV VF", True),
+    ("0x8086", "0x1565"): ("Intel X550 SR-IOV VF", True),
+    # Intel 700 系列 X710 / XL710 / XXV710 / X722 (ixl)
+    ("0x8086", "0x1572"): ("Intel X710 (10GbE SFP+)", False),
+    ("0x8086", "0x1580"): ("Intel XL710 (40GbE Backplane)", False),
+    ("0x8086", "0x1583"): ("Intel XL710 (40GbE QSFP+)", False),
+    ("0x8086", "0x158b"): ("Intel XXV710 (25GbE SFP28)", False),
+    ("0x8086", "0x15ff"): ("Intel X710-T2L/T4L (10GBASE-T)", False),
+    ("0x8086", "0x37d0"): ("Intel X722 (10GbE SFP+)", False),
+    ("0x8086", "0x37d2"): ("Intel X722 (10GBASE-T)", False),
+    # Intel 800 系列 E810 / E822 / E823 (ice / iavf)
+    ("0x8086", "0x1591"): ("Intel E810-C (100GbE Backplane)", False),
+    ("0x8086", "0x1592"): ("Intel E810-C (100GbE QSFP)", False),
+    ("0x8086", "0x1593"): ("Intel E810-XXV (25GbE SFP28)", False),
+    ("0x8086", "0x1599"): ("Intel E810-XXV Backplane (25GbE)", False),
+    ("0x8086", "0x159b"): ("Intel E810-XXVDA2/DA4 (25GbE SFP28)", False),
+    ("0x8086", "0x1891"): ("Intel E822-L (10GbE SFP+)", False),
+    ("0x8086", "0x1898"): ("Intel E823-L (10GbE SFP+)", False),
+    ("0x8086", "0x1889"): ("Intel E810 / X710 SR-IOV VF (iavf)", True),
+    ("0x8086", "0x154c"): ("Intel X710 SR-IOV VF (iavf)", True),
+    # Intel 2.5G / 1G (igc / igb / em)
+    ("0x8086", "0x15f2"): ("Intel I225-LM (2.5GbE)", False),
+    ("0x8086", "0x15f3"): ("Intel I225-V (2.5GbE)", False),
+    ("0x8086", "0x125b"): ("Intel I226-LM (2.5GbE)", False),
+    ("0x8086", "0x125c"): ("Intel I226-V (2.5GbE)", False),
+    ("0x8086", "0x1533"): ("Intel I210 (1GbE)", False),
+    ("0x8086", "0x1539"): ("Intel I211 (1GbE)", False),
+    ("0x8086", "0x1521"): ("Intel I350 (1GbE)", False),
+    # Broadcom / AMD / Chelsio / Marvell Aquantia / Realtek
+    ("0x14e4", "0x16d7"): ("Broadcom BCM57414 NetXtreme-E (25GbE)", False),
+    ("0x14e4", "0x16d8"): ("Broadcom BCM57416 NetXtreme-E (10GBASE-T)", False),
+    ("0x14e4", "0x16d1"): ("Broadcom BCM57412 NetXtreme-E (10GbE SFP+)", False),
+    ("0x14e4", "0x1750"): ("Broadcom BCM57508 NetXtreme-E (100GbE)", False),
+    ("0x14e4", "0x168e"): ("Broadcom BCM57810 NetXtreme II (10GbE)", False),
+    ("0x14e4", "0x1657"): ("Broadcom BCM5719 NetXtreme (1GbE)", False),
+    ("0x14e4", "0x165f"): ("Broadcom BCM5720 NetXtreme (1GbE)", False),
+    ("0x1022", "0x1458"): ("AMD EPYC Embedded / DEC 10GbE (axgbe)", False),
+    ("0x1022", "0x1459"): ("AMD EPYC Embedded / DEC 10GbE (axgbe)", False),
+    ("0x1425", "0x5401"): ("Chelsio T520-CR Unified Wire (10GbE)", False),
+    ("0x1425", "0x540d"): ("Chelsio T520-SO-CR Unified Wire (10GbE)", False),
+    ("0x1425", "0x6401"): ("Chelsio T6225-CR Unified Wire (25GbE)", False),
+    ("0x1425", "0x640d"): ("Chelsio T62100-LP-CR Unified Wire (100GbE)", False),
+    ("0x1d6a", "0x07b1"): ("Marvell / Aquantia AQC107 (10GBASE-T)", False),
+    ("0x1d6a", "0x04c0"): ("Marvell / Aquantia AQC113 (10GBASE-T)", False),
+    ("0x10ec", "0x8168"): ("Realtek RTL8111/8168 (1GbE)", False),
+    ("0x10ec", "0x8125"): ("Realtek RTL8125 (2.5GbE)", False),
+    ("0x10ec", "0x8126"): ("Realtek RTL8126 (5GbE)", False),
+    ("0x10ec", "0x8127"): ("Realtek RTL8127 (10GbE)", False),
+    # Intel 经典千兆与虚拟化补充
+    ("0x8086", "0x10d3"): ("Intel 82574L (1GbE)", False),
+    ("0x8086", "0x10c9"): ("Intel 82576 (1GbE)", False),
+    ("0x8086", "0x150e"): ("Intel 82580 (1GbE)", False),
+    ("0x8086", "0x15bb"): ("Intel I219-LM (1GbE)", False),
+    ("0x8086", "0x15bc"): ("Intel I219-V (1GbE)", False),
+    ("0x1af4", "0x1000"): ("VirtIO Network Device (Legacy)", False),
+    ("0x1af4", "0x1041"): ("VirtIO Network Device (Modern 1.0)", False),
+    ("0x15ad", "0x07b0"): ("VMware VMXNET3 Ethernet", False),
+}
+
+# FreeBSD 驱动家族画像（缺省型号与针对路由/PF/TUN 的调优建议）
+NIC_DRIVER_PROFILES = {
+    "mce": {
+        "family": "NVIDIA ConnectX-4/5/6/7 (mlx5en)",
+        "pci_prefix": "mlx5_core",
+        "lro_advice": "ConnectX (mlx5en) 路由转发建议关闭 LRO（可在设置一键关闭），完整保留 RXCSUM/TXCSUM/MEXTPG/VLAN_HWCSUM",
+        "ok_advice": "ConnectX (mlx5en) 硬件卸载健康，MEXTPG + 内核直连全速运行",
+    },
+    "mlxen": {
+        "family": "NVIDIA ConnectX-3 / 3 Pro (mlx4en)",
+        "pci_prefix": "mlx4_core",
+        "lro_advice": "ConnectX-3 (mlx4en) 路由转发建议关闭 LRO，保留 RXCSUM/TXCSUM 保障 PF 转发稳定",
+        "ok_advice": "ConnectX-3 (mlx4en) 硬件卸载健康，内核直连全速运行",
+    },
+    "ix": {
+        "family": "Intel 82599 / X520 / X540 / X550 (ixgbe)",
+        "pci_prefix": "ix",
+        "lro_advice": "Intel X520/X540/X550 (ix) 在 FreeBSD 路由 + PF 场景强烈建议关闭 LRO，保留 RXCSUM/TXCSUM/TSO 降低抖动",
+        "ok_advice": "Intel 10GbE (ix) 硬件卸载健康，支持万兆线速直连与巨帧",
+    },
+    "ixv": {
+        "family": "Intel X520/X540/X550 SR-IOV VF (ixv)",
+        "pci_prefix": "ixv",
+        "lro_advice": "Intel SR-IOV VF (ixv) 建议关闭 LRO，并在宿主机 PF 保留校验和卸载",
+        "ok_advice": "Intel SR-IOV VF (ixv) 硬件卸载健康",
+    },
+    "ice": {
+        "family": "Intel E810 / E822 / E823 (ice)",
+        "pci_prefix": "ice",
+        "lro_advice": "Intel E810 (ice) 路由转发建议关闭 LRO，保留 DDP/RSS/RXCSUM/TXCSUM/MEXTPG 发挥 25G/100G 性能",
+        "ok_advice": "Intel E810 (ice) 多队列与硬件卸载健康，内核直连全速运行",
+    },
+    "iavf": {
+        "family": "Intel E810 / X710 SR-IOV VF (iavf)",
+        "pci_prefix": "iavf",
+        "lro_advice": "Intel SR-IOV VF (iavf) 建议关闭 LRO，保留 RXCSUM/TXCSUM",
+        "ok_advice": "Intel SR-IOV VF (iavf) 硬件卸载健康",
+    },
+    "ixl": {
+        "family": "Intel X710 / XL710 / XXV710 (ixl)",
+        "pci_prefix": "ixl",
+        "lro_advice": "Intel 700 系列 (ixl) 路由转发建议关闭 LRO，保留 RXCSUM/TXCSUM/VLAN_HWCSUM（建议保持新版 NVM 固件）",
+        "ok_advice": "Intel 700 系列 (ixl) 硬件卸载健康，内核直连全速运行",
+    },
+    "ixlv": {
+        "family": "Intel 700 系列 SR-IOV VF (ixlv)",
+        "pci_prefix": "ixlv",
+        "lro_advice": "Intel SR-IOV VF (ixlv) 建议关闭 LRO",
+        "ok_advice": "Intel SR-IOV VF (ixlv) 硬件卸载健康",
+    },
+    "axp": {
+        "family": "AMD EPYC Embedded / OPNsense DEC 10GbE (axgbe)",
+        "pci_prefix": "axp",
+        "lro_advice": "AMD 10GbE (axp/axgbe，OPNsense 官方硬件标配) 路由转发建议关闭 LRO，保留 RXCSUM/TXCSUM",
+        "ok_advice": "AMD 10GbE (axp/axgbe) 硬件卸载健康，内核直连全速运行",
+    },
+    "igc": {
+        "family": "Intel I225 / I226 2.5GbE (igc)",
+        "pci_prefix": "igc",
+        "lro_advice": "Intel I225/I226 (igc) 建议关闭 LRO 并保留 RXCSUM/TXCSUM",
+        "ok_advice": "Intel 2.5GbE (igc) 硬件卸载健康，低延迟稳定运行",
+    },
+    "igb": {
+        "family": "Intel I210 / I211 / I350 1GbE (igb)",
+        "pci_prefix": "igb",
+        "lro_advice": "Intel (igb) 路由转发建议关闭 LRO，保留 RXCSUM/TXCSUM",
+        "ok_advice": "Intel 1GbE (igb) 硬件卸载健康",
+    },
+    "em": {
+        "family": "Intel 82574 / I219 1GbE (em)",
+        "pci_prefix": "em",
+        "lro_advice": "Intel (em) 路由转发建议关闭 LRO",
+        "ok_advice": "Intel 1GbE (em) 硬件卸载健康",
+    },
+    "bnxt": {
+        "family": "Broadcom NetXtreme-E 10/25/100GbE (bnxt)",
+        "pci_prefix": "bnxt",
+        "lro_advice": "Broadcom NetXtreme-E (bnxt) 路由转发建议关闭 LRO，保留 RXCSUM/TXCSUM/VLAN_HWCSUM",
+        "ok_advice": "Broadcom NetXtreme-E (bnxt) 硬件卸载健康",
+    },
+    "bxe": {
+        "family": "Broadcom NetXtreme II 10GbE (bxe)",
+        "pci_prefix": "bxe",
+        "lro_advice": "Broadcom (bxe) 建议关闭 LRO 以防大包转发异常",
+        "ok_advice": "Broadcom 10GbE (bxe) 硬件卸载健康",
+    },
+    "bce": {
+        "family": "Broadcom NetXtreme II 1GbE (bce)",
+        "pci_prefix": "bce",
+        "lro_advice": "Broadcom (bce) 建议关闭 LRO",
+        "ok_advice": "Broadcom 1GbE (bce) 硬件卸载健康",
+    },
+    "bge": {
+        "family": "Broadcom NetXtreme BCM57xx 1GbE (bge)",
+        "pci_prefix": "bge",
+        "lro_advice": "Broadcom NetXtreme (bge) 路由转发建议关闭 LRO",
+        "ok_advice": "Broadcom NetXtreme 1GbE (bge) 硬件卸载健康",
+    },
+    "cxl": {
+        "family": "Chelsio T5/T6 10/25/40/100GbE (cxgbe)",
+        "pci_prefix": "t6nex",
+        "lro_advice": "Chelsio (cxgbe) 路由转发建议关闭 LRO/TOE，保留 RXCSUM/TXCSUM/MEXTPG",
+        "ok_advice": "Chelsio (cxgbe) 硬件卸载健康，FreeBSD 原生线速运行",
+    },
+    "cxlv": {
+        "family": "Chelsio T5/T6 SR-IOV VF (cxlv)",
+        "pci_prefix": "t6vf",
+        "lro_advice": "Chelsio SR-IOV VF (cxlv) 建议关闭 LRO/TOE",
+        "ok_advice": "Chelsio SR-IOV VF (cxlv) 硬件卸载健康",
+    },
+    "cc": {
+        "family": "Chelsio T6/T7 25/100/200GbE (cc)",
+        "pci_prefix": "t7nex",
+        "lro_advice": "Chelsio (cc) 路由转发建议关闭 LRO/TOE，保留 RXCSUM/TXCSUM/MEXTPG",
+        "ok_advice": "Chelsio (cc) 硬件卸载健康，FreeBSD 原生线速运行",
+    },
+    "ccv": {
+        "family": "Chelsio T6/T7 SR-IOV VF (ccv)",
+        "pci_prefix": "t7vf",
+        "lro_advice": "Chelsio SR-IOV VF (ccv) 建议关闭 LRO/TOE",
+        "ok_advice": "Chelsio SR-IOV VF (ccv) 硬件卸载健康",
+    },
+    "cxgbe": {
+        "family": "Chelsio T4/T5/T6 (cxgbe)",
+        "pci_prefix": "t5nex",
+        "lro_advice": "Chelsio (cxgbe) 路由转发建议关闭 LRO/TOE",
+        "ok_advice": "Chelsio (cxgbe) 硬件卸载健康",
+    },
+    "cxgb": {
+        "family": "Chelsio T3 10GbE (cxgb)",
+        "pci_prefix": "cxgb",
+        "lro_advice": "Chelsio T3 (cxgb) 路由转发建议关闭 LRO/TOE",
+        "ok_advice": "Chelsio T3 (cxgb) 硬件卸载健康",
+    },
+    "enic": {
+        "family": "Cisco UCS VIC 10/40GbE (enic)",
+        "pci_prefix": "enic",
+        "lro_advice": "Cisco UCS VIC (enic) 路由转发建议关闭 LRO",
+        "ok_advice": "Cisco UCS VIC (enic) 硬件卸载健康",
+    },
+    "oce": {
+        "family": "Emulex OneConnect 10GbE (oce)",
+        "pci_prefix": "oce",
+        "lro_advice": "Emulex OneConnect (oce) 路由转发建议关闭 LRO",
+        "ok_advice": "Emulex OneConnect (oce) 硬件卸载健康",
+    },
+    "mxge": {
+        "family": "Myricom Myri10GE 10GbE (mxge)",
+        "pci_prefix": "mxge",
+        "lro_advice": "Myricom (mxge) 建议关闭 LRO",
+        "ok_advice": "Myricom (mxge) 硬件卸载健康",
+    },
+    "lio": {
+        "family": "Cavium LiquidIO 10/25GbE (lio)",
+        "pci_prefix": "lio",
+        "lro_advice": "Cavium LiquidIO (lio) 建议关闭 LRO",
+        "ok_advice": "Cavium LiquidIO (lio) 硬件卸载健康",
+    },
+    "aq": {
+        "family": "Marvell / Aquantia AQC107/113 10GbE (atlantic)",
+        "pci_prefix": "aq",
+        "lro_advice": "Aquantia 10GbE (aq) 路由转发建议关闭 LRO",
+        "ok_advice": "Aquantia 10GbE (aq) 硬件卸载健康",
+    },
+    "qlnxe": {
+        "family": "QLogic / Marvell FastLinQ 10/25/100GbE (qlnxe)",
+        "pci_prefix": "qlnxe",
+        "lro_advice": "QLogic FastLinQ (qlnxe) 建议关闭 LRO",
+        "ok_advice": "QLogic FastLinQ (qlnxe) 硬件卸载健康",
+    },
+    "qlnxev": {
+        "family": "QLogic FastLinQ SR-IOV VF (qlnxev)",
+        "pci_prefix": "qlnxev",
+        "lro_advice": "QLogic FastLinQ VF (qlnxev) 建议关闭 LRO",
+        "ok_advice": "QLogic FastLinQ VF (qlnxev) 硬件卸载健康",
+    },
+    "qlxgb": {
+        "family": "QLogic 3200 10GbE (qlxgb)",
+        "pci_prefix": "qlxgb",
+        "lro_advice": "QLogic (qlxgb) 建议关闭 LRO",
+        "ok_advice": "QLogic (qlxgb) 硬件卸载健康",
+    },
+    "qlxgbe": {
+        "family": "QLogic 83xx 10GbE (qlxgbe)",
+        "pci_prefix": "qlxgbe",
+        "lro_advice": "QLogic (qlxgbe) 建议关闭 LRO",
+        "ok_advice": "QLogic (qlxgbe) 硬件卸载健康",
+    },
+    "qlxge": {
+        "family": "QLogic 81xx 10GbE (qlxge)",
+        "pci_prefix": "qlxge",
+        "lro_advice": "QLogic (qlxge) 建议关闭 LRO",
+        "ok_advice": "QLogic (qlxge) 硬件卸载健康",
+    },
+    "sfxge": {
+        "family": "Solarflare / AMD XtremeScale 10/25GbE (sfxge)",
+        "pci_prefix": "sfxge",
+        "lro_advice": "Solarflare (sfxge) 建议关闭 LRO",
+        "ok_advice": "Solarflare (sfxge) 硬件卸载健康",
+    },
+    "msk": {
+        "family": "Marvell Yukon II 1GbE (msk)",
+        "pci_prefix": "msk",
+        "lro_advice": "Marvell Yukon II (msk) 建议关闭 LRO",
+        "ok_advice": "Marvell Yukon II (msk) 卸载状态正常",
+    },
+    "alc": {
+        "family": "Qualcomm Atheros AR813x/815x/816x 1GbE (alc)",
+        "pci_prefix": "alc",
+        "lro_advice": "Atheros (alc) 建议关闭 LRO",
+        "ok_advice": "Atheros (alc) 卸载状态正常",
+    },
+    "ale": {
+        "family": "Qualcomm Atheros AR8121/8113 1GbE (ale)",
+        "pci_prefix": "ale",
+        "lro_advice": "Atheros (ale) 建议关闭 LRO",
+        "ok_advice": "Atheros (ale) 卸载状态正常",
+    },
+    "re": {
+        "family": "Realtek RTL8111/8168/8125/8126 (re)",
+        "pci_prefix": "re",
+        "lro_advice": "Realtek (re) 建议关闭 LRO 并优先安装 os-realtek-re 官方驱动",
+        "ok_advice": "Realtek (re) 卸载状态正常（高负载偶发断流时建议安装 os-realtek-re 驱动并在 OPNsense 接口设置关闭硬件卸载）",
+    },
+    "rge": {
+        "family": "Realtek RTL8125/8126/8127 2.5G/5G/10G (rge)",
+        "pci_prefix": "rge",
+        "lro_advice": "Realtek (rge) 建议关闭 LRO 保障 PF 转发稳定",
+        "ok_advice": "Realtek (rge) 硬件卸载健康",
+    },
+    "ure": {
+        "family": "Realtek RTL8152/8153/8156 USB 1G/2.5GbE (ure)",
+        "pci_prefix": "ure",
+        "lro_advice": "USB Realtek (ure) 路由转发建议关闭 LRO",
+        "ok_advice": "USB Realtek (ure) 工作正常（长期高负载建议优先使用 PCIe 网卡）",
+    },
+    "axge": {
+        "family": "ASIX AX88179 USB 3.0 1GbE (axge)",
+        "pci_prefix": "axge",
+        "lro_advice": "USB ASIX (axge) 建议关闭 LRO",
+        "ok_advice": "USB ASIX (axge) 工作正常",
+    },
+    "muge": {
+        "family": "Microchip LAN78xx USB 1GbE (muge)",
+        "pci_prefix": "muge",
+        "lro_advice": "USB LAN78xx (muge) 建议关闭 LRO",
+        "ok_advice": "USB LAN78xx (muge) 工作正常",
+    },
+    "cdce": {
+        "family": "USB CDC ECM Ethernet (cdce)",
+        "pci_prefix": "cdce",
+        "lro_advice": "USB CDC (cdce) 建议关闭 LRO",
+        "ok_advice": "USB CDC Ethernet (cdce) 工作正常",
+    },
+    "urndis": {
+        "family": "USB RNDIS / 5G MIFI Tether (urndis)",
+        "pci_prefix": "urndis",
+        "lro_advice": "USB RNDIS (urndis) 建议关闭 LRO",
+        "ok_advice": "USB RNDIS / 5G 共享网卡 (urndis) 工作正常",
+    },
+    "vtnet": {
+        "family": "Proxmox / KVM VirtIO NIC (vtnet)",
+        "pci_prefix": "vtnet",
+        "lro_advice": "VirtIO (vtnet) 建议关闭 LRO，并在宿主机配置多队列 virtio-net 与 vCPU 匹配",
+        "ok_advice": "VirtIO (vtnet) 卸载配置健康（建议在宿主机保持多队列开启）",
+    },
+    "vmx": {
+        "family": "VMware VMXNET3 (vmx)",
+        "pci_prefix": "vmx",
+        "lro_advice": "VMware VMXNET3 (vmx) 默认开启 LRO，路由转发强烈建议关闭 LRO",
+        "ok_advice": "VMware VMXNET3 (vmx) 卸载配置健康",
+    },
+    "hn": {
+        "family": "Microsoft Hyper-V Synthetic NIC (hn)",
+        "pci_prefix": "hn",
+        "lro_advice": "Hyper-V (hn) 建议关闭 LRO",
+        "ok_advice": "Hyper-V (hn) 卸载配置健康",
+    },
+    "ena": {
+        "family": "AWS Elastic Network Adapter (ena)",
+        "pci_prefix": "ena",
+        "lro_advice": "AWS ENA (ena) 建议关闭 LRO",
+        "ok_advice": "AWS ENA (ena) 卸载配置健康",
+    },
+    "gve": {
+        "family": "Google Cloud gVNIC (gve)",
+        "pci_prefix": "gve",
+        "lro_advice": "Google Cloud gVNIC (gve) 建议关闭 LRO",
+        "ok_advice": "Google Cloud gVNIC (gve) 卸载配置健康",
+    },
+    "mana": {
+        "family": "Microsoft Azure MANA 100GbE (mana)",
+        "pci_prefix": "mana",
+        "lro_advice": "Azure MANA (mana) 建议关闭 LRO",
+        "ok_advice": "Azure MANA (mana) 卸载配置健康",
+    },
+}
+
+
+def parse_pciconf_inventory(pciconf_text):
+    """解析 FreeBSD `pciconf -lv` 输出，返回 {pci_dev_name: {vendor_id, device_id, vendor, device}}。"""
+    inv = {}
+    cur_name = None
+    for line in pciconf_text.splitlines():
+        m_hdr = re.match(r"^([a-zA-Z0-9_]+)@pci[^\s]+\s+(.*)$", line)
+        if m_hdr:
+            cur_name = m_hdr.group(1)
+            rest = m_hdr.group(2)
+            v_m = re.search(r"vendor=(0x[0-9a-fA-F]+)", rest)
+            d_m = re.search(r"device=(0x[0-9a-fA-F]+)", rest)
+            inv[cur_name] = {
+                "vendor_id": v_m.group(1).lower() if v_m else "",
+                "device_id": d_m.group(1).lower() if d_m else "",
+                "vendor": "",
+                "device": "",
+            }
+            continue
+        if cur_name and cur_name in inv:
+            m_kv = re.match(r"^\s+(vendor|device)\s*=\s*'([^']*)'", line)
+            if m_kv:
+                inv[cur_name][m_kv.group(1)] = m_kv.group(2).strip()
+    return inv
+
+
+def resolve_underlying_physical_devs(dev, ifconfig_fn=None, _seen=None):
+    """递归穿透 vlan / lagg / bridge 逻辑接口，解析出底层真实物理网卡名列表。"""
+    if _seen is None:
+        _seen = set()
+    if dev in _seen:
+        return []
+    _seen.add(dev)
+    if ifconfig_fn is None:
+        def _default_ifcfg(name):
+            rc, out, _ = run_cmd(["/sbin/ifconfig", name])
+            return out if rc == 0 else ""
+        ifconfig_fn = _default_ifcfg
+
+    out = ifconfig_fn(dev)
+    if not out:
+        return [dev]
+
+    parents = []
+    # VLAN: "vlan: 10 vlanproto: 802.1q ... parent interface: ix0" 或 "parent: mce0"
+    m_vlan = re.search(r"parent(?:\s+interface)?:\s+([a-zA-Z0-9_.-]+)", out)
+    if m_vlan:
+        parents.append(m_vlan.group(1))
+    # LAGG: "laggport: ice0 flags=..."
+    for m_lagg in re.finditer(r"laggport:\s+([a-zA-Z0-9_.-]+)", out):
+        parents.append(m_lagg.group(1))
+    # BRIDGE: "member: igc0 flags=..."
+    for m_br in re.finditer(r"member:\s+([a-zA-Z0-9_.-]+)", out):
+        parents.append(m_br.group(1))
+
+    if not parents:
+        return [dev]
+
+    resolved = []
+    for p in parents:
+        for leaf in resolve_underlying_physical_devs(p, ifconfig_fn, _seen):
+            if leaf not in resolved:
+                resolved.append(leaf)
+    return resolved or [dev]
+
+
+def identify_nic_hardware(phys_dev, pci_inv=None, sysctl_desc_fn=None):
+    """结合驱动名、pciconf PCI Device ID 与 sysctl %desc 精准识别主流网卡芯片型号与画像。"""
+    m = re.match(r"^([a-zA-Z]+)(\d+)$", phys_dev)
+    drv = m.group(1) if m else re.sub(r"\d+$", "", phys_dev)
+    unit = m.group(2) if m else ""
+    profile = NIC_DRIVER_PROFILES.get(drv, {})
+
+    pci_entry = None
+    if pci_inv:
+        pci_prefix = profile.get("pci_prefix", drv)
+        pci_entry = pci_inv.get(f"{pci_prefix}{unit}") or pci_inv.get(phys_dev)
+
+    model = ""
+    sriov_vf = drv in ("ixv", "iavf", "ixlv", "cxlv", "ccv", "qlnxev")
+    if pci_entry:
+        key = (pci_entry.get("vendor_id", ""), pci_entry.get("device_id", ""))
+        if key in NIC_PCI_MODELS:
+            model, sriov_vf = NIC_PCI_MODELS[key]
+        elif pci_entry.get("device"):
+            dev_desc = pci_entry["device"]
+            model = dev_desc
+            if "virtual function" in dev_desc.lower() or "vf" in dev_desc.lower().split():
+                sriov_vf = True
+
+    if not model and sysctl_desc_fn and unit != "":
+        desc = (sysctl_desc_fn(drv, unit) or "").strip()
+        if desc:
+            model = desc
+
+    if not model:
+        model = profile.get("family") or f"FreeBSD NIC ({drv})"
+    elif f"({drv})" not in model and "mlx5" not in model.lower() and drv in NIC_DRIVER_PROFILES:
+        model = f"{model} [{drv}]"
+
+    return {
+        "driver": drv,
+        "model": model,
+        "sriov_vf": sriov_vf,
+        "lro_advice": profile.get(
+            "lro_advice",
+            "检测到 LRO 已开启：物理网卡路由转发建议关闭 LRO（可在设置一键关闭），保留 RXCSUM/TXCSUM",
+        ),
+        "ok_advice": profile.get("ok_advice", "硬件卸载配置健康，内核直连全速运行"),
+    }
+
+
 def apply_pf():
     env = parse_env()
     ifaces = resolve_opnsense_interfaces(env.get("DAED_LAN_INTERFACES", "lan"))
@@ -207,13 +710,24 @@ def apply_pf():
         print("DAED0_NOT_READY_SKIPPED_PF")
         return 0
 
-    # ConnectX-6 Dx / 物理网卡护航：仅在用户显式开启时关闭 LAN LRO，保留 RXCSUM/TXCSUM/TSO/MEXTPG/VLAN_HWCSUM
+    # 全家族主流物理网卡护航（X540/X550/E810/X710/CX4/CX5/CX6/VMXNET3 等，支持穿透 VLAN/LAGG/Bridge）：
+    # 仅在用户显式开启时对底层物理口关闭 LRO（及 TOE），完整保留 RXCSUM/TXCSUM/TSO/MEXTPG/VLAN_HWCSUM
     if env.get("DAED_DISABLE_LAN_LRO", "0") == "1":
+        tuned = set()
         for item in ifaces:
-            dev = item["device"]
-            _, out, _ = run_cmd(["/sbin/ifconfig", dev])
-            if "LRO" in out:
-                run_cmd(["/sbin/ifconfig", dev, "-lro"])
+            for phys in resolve_underlying_physical_devs(item["device"]):
+                if phys in tuned:
+                    continue
+                tuned.add(phys)
+                rc_p, out_p, _ = run_cmd(["/sbin/ifconfig", phys])
+                if rc_p != 0:
+                    continue
+                opt_m = re.search(r"options=[0-9a-fA-F]+<([^>]+)>", out_p)
+                opts = set(opt_m.group(1).split(",")) if opt_m else set()
+                if "LRO" in opts:
+                    run_cmd(["/sbin/ifconfig", phys, "-lro"])
+                if "TOE4" in opts or "TOE6" in opts:
+                    run_cmd(["/sbin/ifconfig", phys, "-toe"])
 
     ensure_pf_table_exists()
     lines = build_pf_anchor_lines(env, ifaces, PF_TABLE_FILE)
@@ -450,53 +964,76 @@ def inspect_pf():
     }
 
 
-def inspect_nics(env):
+def inspect_nics(env, ifconfig_fn=None, pciconf_text=None, sysctl_desc_fn=None):
     ifaces = resolve_opnsense_interfaces(env.get("DAED_LAN_INTERFACES", "lan"))
+    if ifconfig_fn is None:
+        def _default_ifcfg(name):
+            rc, out, _ = run_cmd(["/sbin/ifconfig", name])
+            return out if rc == 0 else ""
+        ifconfig_fn = _default_ifcfg
+    if pciconf_text is None:
+        rc_pci, pci_out, _ = run_cmd(["/usr/sbin/pciconf", "-lv"])
+        pciconf_text = pci_out if rc_pci == 0 else ""
+    if sysctl_desc_fn is None:
+        def _default_desc(drv, unit):
+            rc_d, d_out, _ = run_cmd(["/sbin/sysctl", "-n", f"dev.{drv}.{unit}.%desc"])
+            return d_out.strip() if rc_d == 0 else ""
+        sysctl_desc_fn = _default_desc
+
+    pci_inv = parse_pciconf_inventory(pciconf_text)
     nics = []
     for item in ifaces:
         dev = item["device"]
-        rc, out, _ = run_cmd(["/sbin/ifconfig", dev])
-        if rc != 0:
+        out = ifconfig_fn(dev)
+        if not out:
             continue
-        driver = re.match(r"^([a-zA-Z]+)", dev)
-        drv = driver.group(1) if driver else dev
-        model_hint = {
-            "mce": "NVIDIA ConnectX-4/5/6 (mlx5en)",
-            "ix": "Intel 10GbE (ixgbe)",
-            "ixl": "Intel 10/25/40GbE (ixl)",
-            "igc": "Intel 2.5GbE (igc)",
-            "igb": "Intel 1GbE (igb)",
-            "vtnet": "VirtIO Para-Virtualized NIC",
-            "vmx": "VMware VMXNET3",
-            "re": "Realtek Ethernet",
-        }.get(drv, f"FreeBSD NIC ({drv})")
-        opt_m = re.search(r"options=[0-9a-fA-F]+<([^>]+)>", out)
-        opts = opt_m.group(1).split(",") if opt_m else []
-        media_m = re.search(r"media:\s+(.+)", out)
+        phys_devs = resolve_underlying_physical_devs(dev, ifconfig_fn=ifconfig_fn)
+        primary_phys = phys_devs[0] if phys_devs else dev
+        phys_out = ifconfig_fn(primary_phys) if primary_phys != dev else out
+        hw = identify_nic_hardware(primary_phys, pci_inv=pci_inv, sysctl_desc_fn=sysctl_desc_fn)
+
+        # 汇总逻辑口与全部底层物理口的卸载开关，确保 VLAN/LAGG 下也能准确暴露底层 LRO/TOE
+        all_opts = set()
+        for target_out in [out] + [ifconfig_fn(p) for p in phys_devs]:
+            opt_m = re.search(r"options=[0-9a-fA-F]+<([^>]+)>", target_out or "")
+            if opt_m:
+                all_opts.update(opt_m.group(1).split(","))
+
+        media_m = re.search(r"media:\s+(.+)", phys_out or out)
         mtu_m = re.search(r"mtu (\d+)", out)
-        has_lro = "LRO" in opts
-        has_rxcsum = "RXCSUM" in opts
-        has_txcsum = "TXCSUM" in opts
-        has_tso = "TSO4" in opts or "TSO6" in opts
-        has_mextpg = "MEXTPG" in opts
-        advice = "硬件卸载配置健康，内核直连全速运行"
-        advice_level = "ok"
-        if has_lro:
-            advice = "检测到 LRO 已开启：物理网卡路由转发建议关闭 LRO（已可一键自动关闭），保留 RXCSUM/TXCSUM/MEXTPG"
+        has_lro = "LRO" in all_opts
+        has_toe = "TOE4" in all_opts or "TOE6" in all_opts
+        has_rxcsum = "RXCSUM" in all_opts
+        has_txcsum = "TXCSUM" in all_opts
+        has_tso = "TSO4" in all_opts or "TSO6" in all_opts
+        has_mextpg = "MEXTPG" in all_opts
+        has_vlan_hwcsum = "VLAN_HWCSUM" in all_opts
+
+        if has_lro or has_toe:
+            advice = hw["lro_advice"]
             advice_level = "warn"
+        else:
+            advice = hw["ok_advice"]
+            advice_level = "ok"
+
         nics.append(
             {
                 "key": item["key"],
                 "device": dev,
+                "physical_devs": phys_devs,
+                "driver": hw["driver"],
+                "sriov_vf": hw["sriov_vf"],
                 "descr": item["descr"],
-                "model": model_hint,
+                "model": hw["model"],
                 "media": media_m.group(1).strip() if media_m else "active",
                 "mtu": int(mtu_m.group(1)) if mtu_m else 1500,
                 "lro": has_lro,
+                "toe": has_toe,
                 "rxcsum": has_rxcsum,
                 "txcsum": has_txcsum,
                 "tso": has_tso,
                 "mextpg": has_mextpg,
+                "vlan_hwcsum": has_vlan_hwcsum,
                 "advice": advice,
                 "advice_level": advice_level,
             }
@@ -605,12 +1142,12 @@ def diagnose():
         }
     )
 
-    lro_warns = [n["device"] for n in nics if n["lro"]]
+    lro_warns = [n["device"] for n in nics if n.get("lro") or n.get("toe")]
     checks.append(
         {
-            "name": "物理网卡与 ConnectX 硬件卸载健康",
+            "name": "高速物理网卡与硬件卸载健康",
             "status": "warn" if lro_warns else "pass",
-            "detail": f"检测到 {', '.join(lro_warns)} 开启了 LRO，建议在设置中开启「自动关闭 LAN LRO」"
+            "detail": f"检测到 {', '.join(lro_warns)}（含底层物理口）开启了 LRO/TOE，建议在设置中开启「自动关闭 LAN LRO」"
             if lro_warns
             else (
                 "已检网卡 "

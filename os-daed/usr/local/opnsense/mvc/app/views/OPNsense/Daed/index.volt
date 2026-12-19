@@ -229,7 +229,7 @@
                             <label style="font-weight:normal;margin:0;display:inline-flex;align-items:center;gap:6px;cursor:pointer;">
                                 <input type="checkbox" id="f-disable-lro"> 仅关闭勾选 LAN 接口的 LRO，保留 RXCSUM / TXCSUM / TSO / MEXTPG
                             </label>
-                            <span class="daed-help-text">适配 NVIDIA ConnectX-6 Dx（<code>mlx5en</code> / <code>mce*</code>）及 Intel 万兆直通网卡路由转发最佳实践。</span>
+                            <span class="daed-help-text">自动穿透 VLAN / LAGG 底层物理口，全面适配 Intel X520/X540/X550/X710/E810/I225/I226、NVIDIA ConnectX-3/4/5/6/7 (PF/VF)、Broadcom、Chelsio、Marvell 与 VMXNET3/VirtIO。</span>
                         </td>
                     </tr>
                     <tr>
@@ -298,7 +298,7 @@
             </div>
 
             <div class="content-box" style="padding: 1em;">
-                <b>网卡硬件特性与卸载剖析（ConnectX / 10GbE 感知）</b>
+                <b>主流高速网卡硬件特性与卸载剖析（Intel X540/X550/E810 · ConnectX-4/5/6/7 · VLAN/LAGG 穿透）</b>
                 <div class="table-responsive" style="margin-top:.75em;">
                     <table class="table table-striped table-condensed" style="margin-bottom:0;">
                         <thead>
@@ -723,13 +723,20 @@
         }
         tbody.innerHTML = nics.map(function(n) {
             var b = [];
+            if (n.sriov_vf) b.push('<span class="daed-badge">SR-IOV VF</span>');
             if (n.rxcsum) b.push('<span class="daed-badge daed-badge-ok">RXCSUM</span>');
             if (n.txcsum) b.push('<span class="daed-badge daed-badge-ok">TXCSUM</span>');
             if (n.mextpg) b.push('<span class="daed-badge daed-badge-ok">MEXTPG</span>');
+            if (n.vlan_hwcsum) b.push('<span class="daed-badge daed-badge-ok">VLAN_CSUM</span>');
             if (n.tso) b.push('<span class="daed-badge">TSO</span>');
+            if (n.toe) b.push('<span class="daed-badge daed-badge-warn">TOE ON</span>');
             b.push(n.lro ? '<span class="daed-badge daed-badge-warn">LRO ON</span>' : '<span class="daed-badge">LRO OFF</span>');
+            var physHint = '';
+            if (Array.isArray(n.physical_devs) && n.physical_devs.length && (n.physical_devs.length > 1 || n.physical_devs[0] !== n.device)) {
+                physHint = ' <span class="daed-mono text-muted">&rarr; ' + esc(n.physical_devs.join(', ')) + '</span>';
+            }
             return '<tr>' +
-                '<td><b>' + esc(n.descr) + '</b> <span class="daed-mono">(' + esc(n.device) + ')</span></td>' +
+                '<td><b>' + esc(n.descr) + '</b> <span class="daed-mono">(' + esc(n.device) + ')</span>' + physHint + '</td>' +
                 '<td>' + esc(n.model) + '</td>' +
                 '<td class="daed-mono">' + esc(n.media) + ' · MTU ' + esc(n.mtu) + '</td>' +
                 '<td>' + b.join('') + '</td>' +

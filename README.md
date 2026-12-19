@@ -9,8 +9,13 @@
    - 完整复用 VLESS / XHTTP / Reality / Vision / AnyTLS / Trojan / Hysteria2 / TUIC / Shadowsocks / VMess、BoringSSL 抗量子握手、Sticky-IP 与路由/DNS 分流引擎。
    - 自动导出 FreeBSD 系统 CA 根证书（`SSL_CERT_FILE=/usr/local/share/certs/ca-root-nss.crt`），标准 TLS 节点与 Reality 节点均可即开即用。
    - 发包路径采用 `libc::writev` 2 段散射写 + `PacketPool` 预分配缓冲池 + `256 KiB` 窗口，显著降低单核 CPU 占用与堆分配开销。
-2. **万兆直通网卡与高可用容灾（Fail-Open）**
+2. **全家族主流高速网卡适配与高可用容灾（Fail-Open）**
    - 启动与重载时自动从 `geoip.dat` 导出私网 + 中国大陆 `CN` IPv4/IPv6 CIDR（约 `5,450+` 条前缀）写入 PF Radix 表 `<daed_direct>`，国内/内网直连流量 100% 走内核线速转发。
+   - **40+ OPNsense / FreeBSD 15 官方网卡驱动与芯片级精准适配**（支持递归穿透 **VLAN / LAGG / Bridge** 定位底层物理口做 LRO/TOE 护航）：
+     - **Intel 全系**：800 系列 **E810 / E822 / E823**（`ice` / `iavf`）、700 系列 **X710 / XL710 / XXV710 / X722**（`ixl` / `ixlv`）、500 系列 **82599 / X520 / X540 / X550 / X552 / X553**（`ix` / `ixv`）、2.5G **I225 / I226**（`igc`）、1G **I210 / I211 / I350 / I219 / 82574**（`igb` / `em`）
+     - **NVIDIA / Mellanox ConnectX 全系**：**ConnectX-3 / 3 Pro**（`mlxen`）、**ConnectX-4 / 4 Lx / 5 / 5 Ex / 6 / 6 Dx / 6 Lx / 7** 含 PF 与 SR-IOV VF（`mce` / `mlx5en`）
+     - **企业与官方商用硬件**：AMD EPYC Embedded / OPNsense DEC 标配 10GbE（`axp`）、Broadcom NetXtreme-E/II（`bnxt` / `bxe` / `bce` / `bge`）、Chelsio T3–T7（`cxl` / `cxlv` / `cc` / `ccv` / `cxgbe`）、Cisco UCS VIC（`enic`）、QLogic FastLinQ（`qlnxe` / `qlxgb*`）、Emulex（`oce`）、Solarflare（`sfxge`）、Marvell Aquantia AQC107/113（`aq`）
+     - **软路由与云端虚拟化**：Realtek RTL8111/8125/8126/8127（`re` / `rge`）、USB 2.5G/5G MIFI（`ure` / `axge` / `muge` / `cdce` / `urndis`）、Proxmox/KVM `vtnet`、VMware `vmx`、Hyper-V `hn`、AWS `ena`、GCP `gve`、Azure `mana`
    - **Fail-Open 崩溃熔断看门狗（`daed-watchdog.sh`）**：一旦 `daed` 进程意外崩溃（OOM / Panic / `SIGKILL`），1 秒内自动清空 `anchor "daed"` 并销毁 `daed0`（保全屋直连不断网），指数退避拉起就绪后自动恢复 PF 锚点；同时每 10 秒校验 PF 一致性并自动自愈。
    - **OPNsense 生命周期钩子（`daed.inc`）**：挂接 `bootup`、`local`、`newwanip` 事件自动同步 PF 锚点；配备 `newsyslog` 日志轮转（5 MB 自动压缩保留 5 份）与 `sqlite3.backup()` 在线数据库热备（保留最近 5 份快照）。
 3. **OPNsense 原生 UI 融合（`服务 → Rust DAED`）**
@@ -24,7 +29,7 @@
 
 ```sh
 # 安装或升级（自动刷新菜单、ACL、模板、WebGUI 与 PF 锚点）
-pkg add -f os-daed-3.1.0.pkg
+pkg add -f os-daed-3.1.1.pkg
 
 # 查看已安装信息
 pkg info os-daed
@@ -40,7 +45,7 @@ pkg delete -y os-daed
 python3 -m unittest discover -s tests -p "test_*.py" -v
 
 # 2. 构建标准 FreeBSD .pkg 安装包
-python3 scripts/build-opnsense-pkg.py --version 3.1.0
+python3 scripts/build-opnsense-pkg.py --version 3.1.1
 ```
 
 ## 目录结构

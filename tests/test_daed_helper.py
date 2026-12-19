@@ -147,5 +147,82 @@ class TestFreeBsdPkgBuilder(unittest.TestCase):
                         self.assertEqual(member.mode & 0o777, 0o755)
 
 
+class TestNicAdapterProfiles(unittest.TestCase):
+    SAMPLE_PCICONF = """
+ix0@pci0:1:0:0:\tclass=0x020000 rev=0x01 hdr=0x00 vendor=0x8086 device=0x1528 subvendor=0x8086 subdevice=0x0001
+    vendor     = 'Intel Corporation'
+    device     = 'Ethernet Controller 10-Gigabit X540-AT2'
+ix1@pci0:1:0:1:\tclass=0x020000 rev=0x01 hdr=0x00 vendor=0x8086 device=0x1563 subvendor=0x8086 subdevice=0x0001
+    vendor     = 'Intel Corporation'
+    device     = 'Ethernet Controller 10G X550T'
+ice0@pci0:2:0:0:\tclass=0x020000 rev=0x02 hdr=0x00 vendor=0x8086 device=0x1593 subvendor=0x8086 subdevice=0x0005
+    vendor     = 'Intel Corporation'
+    device     = 'Ethernet Controller E810-XXV for SFP'
+ixl0@pci0:3:0:0:\tclass=0x020000 rev=0x02 hdr=0x00 vendor=0x8086 device=0x1572 subvendor=0x8086 subdevice=0x0001
+    vendor     = 'Intel Corporation'
+    device     = 'Ethernet Controller X710 for 10GbE SFP+'
+mlx5_core0@pci0:4:0:0:\tclass=0x020000 rev=0x00 hdr=0x00 vendor=0x15b3 device=0x1015 subvendor=0x15b3 subdevice=0x0016
+    vendor     = 'Mellanox Technologies'
+    device     = 'MT27710 Family [ConnectX-4 Lx]'
+mlx5_core1@pci0:5:0:0:\tclass=0x020000 rev=0x00 hdr=0x00 vendor=0x15b3 device=0x1017 subvendor=0x15b3 subdevice=0x0017
+    vendor     = 'Mellanox Technologies'
+    device     = 'MT27800 Family [ConnectX-5]'
+mlx5_core2@pci0:6:0:0:\tclass=0x020000 rev=0x00 hdr=0x00 vendor=0x15b3 device=0x101d subvendor=0x15b3 subdevice=0x0035
+    vendor     = 'Mellanox Technologies'
+    device     = 'MT2892 Family [ConnectX-6 Dx]'
+mlx5_core3@pci0:7:0:0:\tclass=0x020000 rev=0x00 hdr=0x00 vendor=0x15b3 device=0x101e subvendor=0x15b3 subdevice=0x0035
+    vendor     = 'Mellanox Technologies'
+    device     = 'ConnectX Family mlx5Gen Virtual Function'
+igc0@pci0:8:0:0:\tclass=0x020000 rev=0x04 hdr=0x00 vendor=0x8086 device=0x125c subvendor=0x8086 subdevice=0x0000
+    vendor     = 'Intel Corporation'
+    device     = 'Ethernet Controller I226-V'
+axp0@pci0:9:0:0:\tclass=0x020000 rev=0x00 hdr=0x00 vendor=0x1022 device=0x1458 subvendor=0x1022 subdevice=0x0000
+    vendor     = 'Advanced Micro Devices, Inc.'
+    device     = '10GbE Ethernet'
+"""
+
+    def test_mainstream_pci_chipset_identification(self):
+        inv = daed_helper.parse_pciconf_inventory(self.SAMPLE_PCICONF)
+        cases = [
+            ("ix0", "X540-AT2", False),
+            ("ix1", "X550", False),
+            ("ice0", "E810-XXV", False),
+            ("ixl0", "X710", False),
+            ("mce0", "ConnectX-4 Lx", False),
+            ("mce1", "ConnectX-5", False),
+            ("mce2", "ConnectX-6 Dx", False),
+            ("mce3", "SR-IOV VF", True),
+            ("igc0", "I226-V", False),
+            ("axp0", "AMD EPYC", False),
+        ]
+        for dev, expected_sub, expected_vf in cases:
+            hw = daed_helper.identify_nic_hardware(dev, pci_inv=inv)
+            self.assertIn(expected_sub, hw["model"], f"dev={dev} got={hw['model']}")
+            self.assertEqual(hw["sriov_vf"], expected_vf, f"dev={dev} vf mismatch")
+
+    def test_vlan_and_lagg_recursive_physical_resolution_and_lro_detection(self):
+        fake_ifcfg = {
+            "vlan10": "vlan10: flags=8843<UP> mtu 1500\n\toptions=80000<LINKSTATE>\n\tvlan: 10 vlanproto: 802.1q parent interface: lagg0\n",
+            "lagg0": "lagg0: flags=8843<UP> mtu 1500\n\tlaggproto lacp\n\tlaggport: ice0 flags=1c<ACTIVE>\n\tlaggport: ix1 flags=1c<ACTIVE>\n",
+            "ice0": "ice0: flags=8843<UP> mtu 1500\n\toptions=4e507bb<RXCSUM,TXCSUM,TSO4,LRO,VLAN_HWCSUM,MEXTPG>\n\tmedia: Ethernet autoselect (25GBase-SR <full-duplex>)\n",
+            "ix1": "ix1: flags=8843<UP> mtu 1500\n\toptions=4e503bb<RXCSUM,TXCSUM,TSO4,VLAN_HWCSUM>\n\tmedia: Ethernet autoselect (10Gbase-T <full-duplex>)\n",
+        }
+        phys = daed_helper.resolve_underlying_physical_devs("vlan10", ifconfig_fn=lambda d: fake_ifcfg.get(d, ""))
+        self.assertEqual(phys, ["ice0", "ix1"])
+
+        nics = daed_helper.inspect_nics(
+            {"DAED_LAN_INTERFACES": "vlan10"},
+            ifconfig_fn=lambda d: fake_ifcfg.get(d, ""),
+            pciconf_text=self.SAMPLE_PCICONF,
+            sysctl_desc_fn=lambda drv, unit: "",
+        )
+        self.assertEqual(len(nics), 1)
+        self.assertEqual(nics[0]["physical_devs"], ["ice0", "ix1"])
+        self.assertIn("E810-XXV", nics[0]["model"])
+        self.assertTrue(nics[0]["lro"])
+        self.assertTrue(nics[0]["mextpg"])
+        self.assertEqual(nics[0]["advice_level"], "warn")
+
+
 if __name__ == "__main__":
     unittest.main(verbosity=2)
