@@ -9,7 +9,7 @@
         display: flex;
         align-items: flex-end;
         justify-content: space-between;
-        gap: 12px;
+        gap: 8px;
         flex-wrap: wrap;
         border-bottom: 1px solid var(--daed-border);
     }
@@ -17,11 +17,14 @@
         border-bottom: none;
         margin-bottom: -1px;
     }
+    .daed-tabbar-wrap #maintabs > li > a {
+        padding: 7px 11px;
+    }
     .daed-service-bar {
         display: inline-flex;
         align-items: center;
-        gap: 8px;
-        padding: 0 2px 6px;
+        gap: 6px;
+        padding: 0 2px 5px;
         font-size: 12px;
         flex-wrap: wrap;
     }
@@ -52,8 +55,8 @@
     #daed-console-frame {
         display: block;
         width: 100%;
-        height: calc(100vh - 185px);
-        min-height: 740px;
+        height: calc(100vh - 235px);
+        min-height: 520px;
         border: 0;
         background: transparent;
     }
@@ -121,11 +124,137 @@
         box-shadow: 0 6px 20px rgba(0, 0, 0, 0.22);
         display: none;
     }
+    /* 平板及主流移动端全面自适应（iPhone / Android 竖屏 360-430px、横屏、折叠屏、iPad） */
+    @media (max-width: 991px) {
+        .daed-tabbar-wrap {
+            flex-direction: column;
+            align-items: stretch;
+            gap: 6px;
+            border-bottom: none;
+        }
+        .daed-tabbar-wrap #maintabs {
+            display: flex;
+            flex-wrap: nowrap;
+            overflow-x: auto;
+            overflow-y: hidden;
+            -webkit-overflow-scrolling: touch;
+            scrollbar-width: none;
+            border-bottom: 1px solid var(--daed-border);
+            margin-bottom: 0;
+            white-space: nowrap;
+        }
+        .daed-tabbar-wrap #maintabs::-webkit-scrollbar { display: none; }
+        .daed-tabbar-wrap #maintabs > li {
+            flex: 0 0 auto;
+            float: none;
+        }
+        .daed-tabbar-wrap #maintabs > li > a {
+            padding: 9px 12px;
+            font-size: 13px;
+            white-space: nowrap;
+        }
+        .daed-service-bar {
+            width: 100%;
+            justify-content: space-between;
+            padding: 2px 0 4px;
+            gap: 8px;
+        }
+        .daed-status-tag {
+            flex: 1 1 auto;
+            min-width: 0;
+            overflow: hidden;
+            text-overflow: ellipsis;
+            white-space: nowrap;
+            padding: 5px 10px;
+        }
+        .daed-service-bar .btn-group .btn {
+            min-width: 34px;
+            min-height: 30px;
+            padding: 4px 9px;
+            display: inline-flex;
+            align-items: center;
+            justify-content: center;
+        }
+        #daed-console-frame {
+            height: calc(100vh - 220px);
+            height: calc(100dvh - 220px);
+            min-height: 460px;
+        }
+    }
     @media (max-width: 767px) {
-        #maintabs { display: flex; flex-wrap: wrap; }
-        #maintabs > li > a { padding: 8px 9px; }
-        .daed-table-form td:first-child { width: 140px; }
-        #daed-console-frame { height: calc(100vh - 220px); min-height: 580px; }
+        #daed-root .tab-content { margin-top: 0.45em !important; }
+        /* 通用设置表格在手机竖屏自动切换为垂直卡片堆叠，杜绝挤压与横向溢出 */
+        .daed-table-form,
+        .daed-table-form tbody,
+        .daed-table-form tr,
+        .daed-table-form td {
+            display: block !important;
+            width: 100% !important;
+            box-sizing: border-box;
+        }
+        .daed-table-form tr {
+            padding: 8px 12px;
+            border-bottom: 1px solid var(--daed-border);
+        }
+        .daed-table-form td {
+            border-top: none !important;
+            padding: 4px 0 !important;
+        }
+        .daed-table-form td:first-child {
+            width: 100% !important;
+            font-weight: 600;
+            font-size: 13px;
+            padding-bottom: 2px !important;
+        }
+        .daed-table-form .form-control,
+        .daed-table-form input[type="text"],
+        .daed-table-form select {
+            max-width: 100% !important;
+            width: 100% !important;
+            font-size: 14px;
+        }
+        .daed-table-form .btn {
+            min-height: 36px;
+            padding: 6px 14px;
+        }
+        .daed-iface-checks {
+            flex-direction: column;
+            gap: 8px;
+        }
+        /* 体检与网卡表在手机端顺滑横向滚动且徽章自动换行不叠字 */
+        #pane-diagnose .table-responsive {
+            border: none;
+            -webkit-overflow-scrolling: touch;
+        }
+        #pane-diagnose table {
+            min-width: 560px;
+            font-size: 12px;
+        }
+        .daed-badge {
+            margin-bottom: 4px;
+        }
+        .daed-alert-toast {
+            left: 12px;
+            right: 12px;
+            bottom: 14px;
+            text-align: center;
+        }
+        #daed-console-frame {
+            height: calc(100vh - 205px);
+            height: calc(100dvh - 205px);
+            min-height: 440px;
+        }
+    }
+    @media (max-width: 480px) {
+        .daed-tabbar-wrap #maintabs > li > a {
+            padding: 8px 10px;
+            font-size: 12.5px;
+        }
+        #daed-console-frame {
+            height: calc(100vh - 195px);
+            height: calc(100dvh - 195px);
+            min-height: 420px;
+        }
     }
 </style>
 
@@ -133,16 +262,16 @@
     <!-- 顶部原生 OPNsense nav-tabs + 右侧精简服务状态条（完全对齐「应用识别」） -->
     <div class="daed-tabbar-wrap">
         <ul class="nav nav-tabs" id="maintabs" role="tablist">
-            <li class="active"><a href="#console" data-daed-tab="overview">总览</a></li>
-            <li><a href="#console" data-daed-tab="log">日志</a></li>
-            <li><a href="#console" data-daed-tab="config">配置</a></li>
-            <li><a href="#console" data-daed-tab="dns">DNS</a></li>
-            <li><a href="#console" data-daed-tab="routing">路由</a></li>
-            <li><a href="#console" data-daed-tab="group">群组</a></li>
-            <li><a href="#console" data-daed-tab="node">节点</a></li>
-            <li><a href="#console" data-daed-tab="subscription">订阅</a></li>
-            <li><a href="#general" data-daed-tab="general">通用设置</a></li>
-            <li><a href="#diagnose" data-daed-tab="diagnose">体检与网卡</a></li>
+            <li class="active"><a href="javascript:void(0)" data-daed-tab="overview">总览</a></li>
+            <li><a href="javascript:void(0)" data-daed-tab="log">日志</a></li>
+            <li><a href="javascript:void(0)" data-daed-tab="config">配置</a></li>
+            <li><a href="javascript:void(0)" data-daed-tab="dns">DNS</a></li>
+            <li><a href="javascript:void(0)" data-daed-tab="routing">路由</a></li>
+            <li><a href="javascript:void(0)" data-daed-tab="group">群组</a></li>
+            <li><a href="javascript:void(0)" data-daed-tab="node">节点</a></li>
+            <li><a href="javascript:void(0)" data-daed-tab="subscription">订阅</a></li>
+            <li><a href="javascript:void(0)" data-daed-tab="general">通用设置</a></li>
+            <li><a href="javascript:void(0)" data-daed-tab="diagnose">体检与网卡</a></li>
         </ul>
 
         <div class="daed-service-bar">
@@ -159,7 +288,7 @@
         </div>
     </div>
 
-    <div class="tab-content" style="margin-top: 1em;">
+    <div class="tab-content" style="margin-top: 0.65em;">
         <!-- 面板 A：图二 DaedNext 全功能同源无缝融合（总览/日志/配置/DNS/路由/群组/节点/订阅） -->
         <div id="pane-console" class="content-box" style="padding: 0;">
             <iframe id="daed-console-frame" src="about:blank" title="DaedNext 控制台"></iframe>
@@ -479,6 +608,13 @@
             /* 收紧总览顶部工具条与页面内边距，让首屏 8 项指标与三栏卡片更舒展 */
             'main[data-slot="sidebar-inset"] > div {',
             '  max-width: 100% !important;',
+            '}',
+            /* 移动端 iframe 内部深度适配（360px-640px 防横向溢出、弹窗留边、工具条紧凑换行） */
+            '@media (max-width: 640px) {',
+            '  html, body { overflow-x: hidden !important; }',
+            '  header.sticky > div { padding-left: 10px !important; padding-right: 10px !important; gap: 6px !important; flex-wrap: wrap !important; min-height: 44px !important; }',
+            '  main[data-slot="sidebar-inset"] > div { padding-left: 10px !important; padding-right: 10px !important; }',
+            '  [data-slot="dialog-content"]:not(.daed-opnsense-flat-panel) { max-width: calc(100vw - 20px) !important; width: calc(100vw - 20px) !important; max-height: 90dvh !important; }',
             '}'
         ].join('\n');
     }
@@ -502,7 +638,13 @@
     function syncTabHighlight(tabKey) {
         activeTab = tabKey;
         $('#maintabs > li').removeClass('active');
-        $('#maintabs a[data-daed-tab="' + tabKey + '"]').parent('li').addClass('active');
+        var link = $('#maintabs a[data-daed-tab="' + tabKey + '"]');
+        link.parent('li').addClass('active');
+        try {
+            if (window.innerWidth <= 991 && link[0] && link[0].scrollIntoView) {
+                link[0].scrollIntoView({ behavior: 'smooth', inline: 'center', block: 'nearest' });
+            }
+        } catch (e) {}
     }
 
     function readHashPanel(win) {
@@ -617,12 +759,28 @@
         } catch (e) {}
     }
 
+    var userScrolledOuter = false;
+    var pageBootAt = Date.now();
+    window.addEventListener('wheel', function() { userScrolledOuter = true; }, { passive: true });
+    window.addEventListener('touchmove', function() { userScrolledOuter = true; }, { passive: true });
+    function pinOuterTopDuringBoot() {
+        if (!userScrolledOuter && (Date.now() - pageBootAt) < 3500) {
+            try {
+                window.scrollTo(0, 0);
+                var mainWrap = document.querySelector('.page-content-main, main, #main');
+                if (mainWrap && mainWrap.scrollTop) mainWrap.scrollTop = 0;
+            } catch (e) {}
+        }
+    }
+
     /* 监听 iframe 内部加载与面板变化，保持皮肤持续注入与顶栏 Tab 双向同步 */
     document.getElementById('daed-console-frame').addEventListener('load', function() {
         var frame = this;
         bindIframeBridge(frame);
-        setTimeout(function() { bindIframeBridge(frame); }, 350);
-        setTimeout(function() { bindIframeBridge(frame); }, 1200);
+        pinOuterTopDuringBoot();
+        setTimeout(function() { bindIframeBridge(frame); pinOuterTopDuringBoot(); }, 250);
+        setTimeout(function() { bindIframeBridge(frame); pinOuterTopDuringBoot(); }, 800);
+        setTimeout(function() { bindIframeBridge(frame); pinOuterTopDuringBoot(); }, 1500);
     });
 
     /* 仅保留 2500ms 低频兜底，处理 React Router replaceState 不触发 hashchange 的边界 */
