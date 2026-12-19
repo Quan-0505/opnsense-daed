@@ -43,13 +43,21 @@ load_env() {
     export DAED_TUN_MTU DAED_PF_GEOIP_CN DAED_PF_EXTRA_DIRECT DAED_PF_TABLE_NAME DAE_LOCATION_ASSET SSL_CERT_FILE SSL_CERT_DIR
 }
 
-fail_open_clear_pf() {
+clear_pf_only() {
     if [ -x "$HELPER" ]; then
         "$HELPER" clear-pf >/dev/null 2>&1 || /sbin/pfctl -a daed -F all >/dev/null 2>&1 || true
     else
         /sbin/pfctl -a daed -F all >/dev/null 2>&1 || true
     fi
+}
+
+destroy_tun_after_exit() {
     /sbin/ifconfig daed0 destroy >/dev/null 2>&1 || true
+}
+
+fail_open_clear_pf() {
+    clear_pf_only
+    destroy_tun_after_exit
 }
 
 sync_pf_consistency() {
@@ -84,7 +92,7 @@ CHILD_PID=""
 on_term() {
     log_msg "received stop signal; shutting down cleanly"
     touch "$STOP_FLAG"
-    fail_open_clear_pf
+    clear_pf_only
     if [ -n "$CHILD_PID" ] && kill -0 "$CHILD_PID" 2>/dev/null; then
         kill "$CHILD_PID" 2>/dev/null || true
         local i=0
@@ -95,7 +103,9 @@ on_term() {
         if kill -0 "$CHILD_PID" 2>/dev/null; then
             kill -9 "$CHILD_PID" 2>/dev/null || true
         fi
+        wait "$CHILD_PID" 2>/dev/null || true
     fi
+    destroy_tun_after_exit
     rm -f "$PIDFILE" "$WATCHDOG_PIDFILE" "$CTRL_SOCK"
     exit 0
 }
@@ -140,7 +150,8 @@ while [ ! -f "$STOP_FLAG" ]; do
                 log_msg "WARN: daed pid=$CHILD_PID liveness probe timeout (${hang_fails}/2)"
                 if [ "$hang_fails" -ge 2 ]; then
                     log_msg "ALERT: daed pid=$CHILD_PID failed 2 consecutive liveness probes (hung/deadlocked); Fail-Open PF cleared, force-restarting"
-                    fail_open_clear_pf
+                    # 必须先清 PF 再 kill -9 释放 /dev/tun fd，避免 ifconfig daed0 destroy 在冻结进程持有 fd 时阻塞
+                    clear_pf_only
                     kill -9 "$CHILD_PID" 2>/dev/null || true
                     hung_killed=1
                     break
