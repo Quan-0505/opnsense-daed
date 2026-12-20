@@ -29,10 +29,21 @@
                 <Default>geoip_cn</Default>
                 <Required>Y</Required>
                 <OptionValues>
-                    <geoip_cn>万兆内核直连旁路（私网 + 大陆 IP 走网卡线速，推荐）</geoip_cn>
+                    <geoip_cn>内置 GeoIP</geoip_cn>
+                    <alias_cn>防火墙别名 ChinaRoute</alias_cn>
+                    <hybrid_cn>ChinaRoute 与内置 GeoIP 合并</hybrid_cn>
                     <private_only>全量精细分流（仅绕过私网，全外网进 DAED 嗅探）</private_only>
                 </OptionValues>
             </bypass_mode>
+            <route_auto type="BooleanField">
+                <Default>0</Default>
+                <Required>Y</Required>
+            </route_auto>
+            <route_keep type="CSVListField">
+                <Mask>/^(?:[0-9.]+(?:\/[0-9]{1,2})?)$/D</Mask>
+                <MaskPerItem>Y</MaskPerItem>
+                <Required>N</Required>
+            </route_keep>
             <dns_hijack type="BooleanField">
                 <Default>1</Default>
                 <Required>Y</Required>
@@ -54,13 +65,29 @@
                 <Default>0</Default>
                 <Required>Y</Required>
             </disable_lan_lro>
+            <scope_mode type="OptionField">
+                <Default>legacy</Default>
+                <Required>Y</Required>
+                <OptionValues>
+                    <legacy>沿用原有接管范围</legacy>
+                    <observe>仅观察</observe>
+                    <selected>指定设备</selected>
+                    <lan>全部 LAN</lan>
+                </OptionValues>
+            </scope_mode>
             <include_sources type="CSVListField">
+                <Mask>/^(?:none|[0-9a-fA-F:.]+(?:\/[0-9]{1,3})?)$/D</Mask>
+                <MaskPerItem>Y</MaskPerItem>
                 <Required>N</Required>
             </include_sources>
             <exclude_sources type="CSVListField">
+                <Mask>/^(?:[0-9a-fA-F:.]+(?:\/[0-9]{1,3})?)$/D</Mask>
+                <MaskPerItem>Y</MaskPerItem>
                 <Required>N</Required>
             </exclude_sources>
             <extra_direct_cidrs type="CSVListField">
+                <Mask>/^(?:[0-9a-fA-F:.]+(?:\/[0-9]{1,3})?)$/D</Mask>
+                <MaskPerItem>Y</MaskPerItem>
                 <Required>N</Required>
             </extra_direct_cidrs>
         </general>

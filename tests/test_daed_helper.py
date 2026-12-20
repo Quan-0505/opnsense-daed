@@ -1,14 +1,15 @@
 #!/usr/bin/env python3
 """
 os-daed 自动化回归测试套（固化高危历史踩坑，防止未来改动回退）：
-1. PF 锚点规则生成：管理口放行 port != 53、灰度白名单、none 纯观察、排除名单、全 LAN IPv6 RST 回落
+1. PF 规则生成、管理口沿用原规则、灰度范围、纯观察、排除优先、旧版 IPv6 回落
 2. daed.db 在线热备原子性与自动轮转保留上限
-3. daed.db running 标记幂等更新（待机唤醒契约）
+3. 通过地址集合确认被排除设备继续使用原来的策略路由
 4. 标准 FreeBSD .pkg 构建格式、SHA256 文件清单、可执行权限与 0 敏感文件校验
 """
 
 import hashlib
 import importlib.util
+import ipaddress
 import json
 import sqlite3
 import sys
@@ -47,12 +48,14 @@ class TestPfAnchorRules(unittest.TestCase):
         }
         lines = daed_helper.build_pf_anchor_lines(env, self.ifaces)
         joined = "\n".join(lines)
-        # 必须带 port != 53，防止发往 192.168.1.1:53 的 DNS 绕过 daed0
-        self.assertIn("pass in quick on mce0 inet proto { tcp, udp } from any to (self) port != 53", joined)
-        self.assertIn("route-to (daed0 198.18.0.2) inet proto { tcp, udp } from 192.168.1.100/32 to any port 53 no state", joined)
-        self.assertIn("route-to (daed0 198.18.0.2) inet proto { tcp, udp } from 192.168.1.100/32 to ! <daed_direct> no state", joined)
-        self.assertIn("pass in quick on mce0 inet from 192.168.1.100/32 to <daed_direct>", joined)
-        # 灰度模式下不能全局劫持 from any
+        # A management exception must not authorize traffic for unrelated clients.
+        self.assertNotIn("from any to (self)", joined)
+        self.assertIn("table <daed_clients4> persist { 192.168.1.100/32 }", joined)
+        dns = "from <daed_clients4> to any port 53 no state"
+        steer = "from <daed_clients4> to ! <daed_direct> no state"
+        self.assertIn("route-to (daed0 198.18.0.2) inet proto { tcp, udp } " + dns, joined)
+        self.assertIn(steer, joined)
+        self.assertLess(joined.index(dns), joined.index(steer))
         self.assertNotIn("from any to ! <daed_direct>", joined)
 
     def test_observe_only_mode_injects_no_redirect_rules(self):
@@ -75,8 +78,11 @@ class TestPfAnchorRules(unittest.TestCase):
         }
         lines = daed_helper.build_pf_anchor_lines(env, self.ifaces)
         joined = "\n".join(lines)
-        self.assertIn("pass in quick on mce0 inet from 192.168.1.10/32 to any", joined)
-        self.assertIn("pass in quick on mce0 inet from 192.168.1.20 to any", joined)
+        _, tables = daed_helper.compile_plan(env, self.ifaces, "/tmp/fixture")
+        actual = {str(ip) for s in tables["daed_clients4"] for ip in ipaddress.ip_network(s)}
+        expected = {f"192.168.1.{i}" for i in range(2,255) if i not in (10,20)}
+        self.assertEqual(actual, expected)
+        self.assertNotIn("pass in quick on mce0 inet from 192.168.1.10", joined)
         self.assertIn("block return-rst in quick on mce0 inet6 proto tcp from any to ! <daed_direct>", joined)
         self.assertIn("block return-icmp6 in quick on mce0 inet6 proto udp from any to ! <daed_direct>", joined)
 
@@ -131,6 +137,10 @@ class TestFreeBsdPkgBuilder(unittest.TestCase):
 
                 manifest = json.loads(tf.extractfile("+MANIFEST").read().decode("utf-8"))
                 self.assertEqual(manifest["name"], "os-daed")
+                info = json.loads(tf.extractfile(pkg_builder.VERSION_PATH).read())
+                self.assertEqual(info["product_version"], manifest["version"])
+                self.assertIn("/usr/local/libexec/daed/daed_policy.py", names)
+                self.assertIn("/usr/local/libexec/daed/daed-scope.php", names)
                 self.assertEqual(manifest["abi"], "FreeBSD:15:amd64")
                 self.assertIn("post-install", manifest["scripts"])
                 self.assertIn("pre-deinstall", manifest["scripts"])

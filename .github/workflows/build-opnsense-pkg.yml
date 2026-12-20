@@ -8,9 +8,9 @@ on:
   workflow_dispatch:
     inputs:
       version:
-        description: "Package version (e.g. 3.1.0)"
+        description: "Optional package version override"
         required: false
-        default: "3.1.0"
+        default: ""
 
 jobs:
   verify-plugin-and-tests:
@@ -26,7 +26,7 @@ jobs:
 
       - name: Lint Shell & Python scripts
         run: |
-          python3 -m py_compile os-daed/usr/local/libexec/daed/daed-helper.py scripts/build-opnsense-pkg.py tests/test_daed_helper.py
+          python3 -m py_compile os-daed/usr/local/libexec/daed/*.py scripts/*.py verification/antt/*.py tests/*.py
           sh -n os-daed/usr/local/etc/rc.d/daed
           sh -n os-daed/usr/local/libexec/daed/daed-watchdog.sh
           sh -n scripts/install-opnsense.sh
@@ -35,9 +35,12 @@ jobs:
         run: python3 -m unittest discover -s tests -p "test_*.py" -v
 
       - name: Dry-run FreeBSD .pkg Packaging (Metadata & Manifest Verification)
+        env:
+          PKG_VERSION: ${{ github.event.inputs.version }}
         run: |
-          python3 scripts/build-opnsense-pkg.py \
-            --version "${{ github.event.inputs.version || '3.1.0' }}" \
+          opts=()
+          if [ -n "$PKG_VERSION" ]; then opts+=(--version "$PKG_VERSION"); fi
+          python3 scripts/build-opnsense-pkg.py "${opts[@]}" \
             --skip-binary --skip-web \
             --out /tmp/os-daed-dryrun.pkg
           ls -lh /tmp/os-daed-dryrun.pkg

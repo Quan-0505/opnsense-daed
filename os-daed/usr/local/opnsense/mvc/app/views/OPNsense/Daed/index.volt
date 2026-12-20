@@ -1,38 +1,61 @@
-{# Rust DAED 透明代理 —— 原生 OPNsense 界面风格（对齐「应用识别」）+ 图二 DaedNext 全功能同源无缝融合 #}
+{# OPNsense 的横向标签连接 DAED 原生路由。内容、编辑器、主题和弹窗由原应用管理。 #}
 <style>
     #daed-root {
         --daed-border: color-mix(in srgb, currentColor 18%, transparent);
         --daed-surface: color-mix(in srgb, currentColor 4%, transparent);
         --daed-muted: color-mix(in srgb, currentColor 58%, transparent);
     }
-    .daed-tabbar-wrap {
-        display: flex;
-        align-items: flex-end;
-        justify-content: space-between;
-        gap: 8px;
-        flex-wrap: wrap;
+    #daed-root .daed-tabbar-wrap {
+        display: block;
+        min-width: 0;
         border-bottom: 1px solid var(--daed-border);
     }
-    .daed-tabbar-wrap #maintabs {
-        border-bottom: none;
-        margin-bottom: -1px;
+    #daed-root #maintabs {
+        display: flex;
+        flex-wrap: nowrap;
+        width: 100%;
+        margin: 0;
+        overflow-x: auto;
+        overflow-y: hidden;
+        scrollbar-width: thin;
+        overscroll-behavior-inline: contain;
+        border-bottom: 1px solid var(--daed-border);
     }
-    .daed-tabbar-wrap #maintabs > li > a {
-        padding: 7px 11px;
+    #daed-root #maintabs::before, #daed-root #maintabs::after { display:none; }
+    #daed-root #maintabs > li { flex:0 0 auto; float:none; margin-bottom:0; }
+    #daed-root #maintabs > li > a {
+        display:block; padding:10px 15px; white-space:nowrap;
     }
-    .daed-service-bar {
+    #daed-root #maintabs a[role=tab]:focus:not(:focus-visible) { outline: none; }
+    #daed-root #maintabs a[role=tab]:focus-visible, .daed-service-bar .btn:focus-visible {
+        outline: 2px solid #c64815;
+        outline-offset: -2px;
+    }
+    #daed-root .daed-service-bar .btn-group {
+        display: inline-flex;
+        flex-shrink: 0;
+    }
+    #daed-root .daed-service-bar .btn {
         display: inline-flex;
         align-items: center;
-        gap: 6px;
-        padding: 0 2px 5px;
+        justify-content: center;
+        min-width: 21px;
+        min-height: 22px;
+        padding: 1px 3px;
+    }
+    .daed-service-bar {
+        container: services / inline-size;
+        display: flex;
+        align-items: center;
+        gap: 7px;
+        padding: 10px 2px 6px;
         font-size: 12px;
-        flex-wrap: wrap;
     }
     .daed-status-tag {
         display: inline-flex;
         align-items: center;
         gap: 6px;
-        padding: 3px 9px;
+        padding: 2px 9px;
         border-radius: 3px;
         border: 1px solid var(--daed-border);
         background: var(--daed-surface);
@@ -48,21 +71,81 @@
     .daed-dot.is-up { background: #16a34a; }
     .daed-dot.is-starting { background: #d97706; }
 
-    #daed-console-pane {
-        padding: 0;
-        overflow: hidden;
+    #pane-console { min-width: 0; }
+    #srv-status-tag {
+        color:inherit; text-align:left; cursor:pointer; min-height:22px; min-width:0;
+        white-space:nowrap; font:inherit; font-variant-numeric:tabular-nums;
     }
+    #srv-status-tag:hover { border-color:currentColor; }
+    #srv-status-tag:focus-visible, #daed-stop-dialog button:focus-visible {
+        outline:2px solid currentColor; outline-offset:2px;
+    }
+    #srv-status-tag .daed-dot { flex-shrink:0; }
+    #srv-summary { overflow: hidden; text-overflow: ellipsis; }
+    #daed-stop-dialog {
+        padding:22px; background:#fff; color:#243241; width:min(410px,calc(100% - 32px));
+        border:1px solid var(--daed-border); border-radius:15px;
+        box-shadow:0 14px 48px rgba(0,0,0,.18); font-size:14px;
+    }
+    #daed-stop-dialog:not([open]) { display:none; }
+    #daed-stop-dialog.ds-dark { background:#242b34; color:#edf4fa; }
+    #daed-stop-dialog::backdrop { background:rgba(12,19,28,.43); }
+    #daed-stop-dialog h3 { color:inherit; font-size:19px; font-weight:600; margin:0; }
+    #daed-stop-dialog p { margin:12px 0 20px; line-height:1.6; }
+    #daed-stop-dialog .daed-choices { display:flex; gap:10px; justify-content:flex-end; flex-wrap:wrap; }
+    #daed-stop-dialog button { min-height:40px; padding:6px 15px; border-radius:8px; }
+    #daed-stop-dialog #daed-stop-confirm { color:#fff; background:#b32e23; border-color:#b32e23; }
+    #daed-stop-dialog #daed-stop-confirm:hover { background:#96261d; }
+    #daed-stop-dialog #daed-stop-confirm:focus-visible { outline-color:#cb543f; }
     #daed-console-frame {
         display: block;
         width: 100%;
         height: calc(100vh - 235px);
-        min-height: 520px;
+        height: max(var(--daed-content, 0px), 100dvh - var(--daed-offset, 235px));
+        min-height: min(440px, 82vh);
         border: 0;
         background: transparent;
     }
 
+    /* The settings and diagnostics belong to the same work area as the app. */
+    #pane-general, #pane-diagnose {
+        display: flex;
+        flex-direction: column;
+        gap: 16px;
+        width: 100%;
+        min-width: 0;
+        min-height: var(--daed-page, 0px);
+        container: native-pane / inline-size;
+    }
+    #pane-general > #ds-panel, #pane-diagnose > section { margin: 0; }
+    #pane-general .daed-settings, #pane-diagnose > section:last-child {
+        flex: 1 0 auto;
+        min-width: 0;
+    }
+    #pane-general .daed-settings {
+        border: 1px solid var(--daed-border);
+        border-radius: 13px;
+        background: var(--daed-paper);
+        overflow: clip;
+    }
+    #pane-general { --daed-paper: #fff; }
+    #pane-general:has(.ds-dark) { --daed-paper: #242b34; }
+    #pane-general .daed-table-form { margin: 0; width: 100%; table-layout: fixed; }
+    #pane-general .daed-table-form tr:first-child td { border-top: 0; }
+    #pane-general .daed-table-form td { padding: 12px 16px; overflow-wrap: anywhere; }
+    #pane-general .daed-table-form label { max-width: 100%; }
+    #pane-general .daed-iface-checks label { flex-wrap: wrap; }
+    #pane-general .form-control { max-width: none; width: 100%; min-width: 0; }
+    #pane-general .daed-listen { display: flex; flex-wrap: wrap; gap: 8px; }
+    #pane-general #f-listen-addr { flex: 3 1 190px; }
+    #pane-general #f-listen-port { flex: 1 1 110px; }
+    #pane-general .daed-save { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
+    #pane-general .daed-save .btn { min-height: 36px; }
+    #daed-root :is(button, a, input, select, summary) {
+        scroll-margin-block: var(--daed-top, 64px) var(--daed-bottom, 60px);
+    }
     .daed-table-form td:first-child {
-        width: 240px;
+        width: clamp(170px, 22%, 260px);
         vertical-align: middle !important;
         font-weight: 500;
     }
@@ -114,6 +197,8 @@
     .daed-badge-err { color: #b91c1c; border-color: rgba(185, 28, 28, 0.35); background: rgba(185, 28, 28, 0.08); }
 
     .daed-alert-toast {
+        max-width:calc(100vw - 40px);
+        overflow-wrap:anywhere;
         position: fixed;
         right: 20px;
         bottom: 20px;
@@ -124,66 +209,16 @@
         box-shadow: 0 6px 20px rgba(0, 0, 0, 0.22);
         display: none;
     }
-    /* 平板及主流移动端全面自适应（iPhone / Android 竖屏 360-430px、横屏、折叠屏、iPad） */
-    @media (max-width: 991px) {
-        .daed-tabbar-wrap {
-            flex-direction: column;
-            align-items: stretch;
-            gap: 6px;
-            border-bottom: none;
-        }
-        .daed-tabbar-wrap #maintabs {
-            display: flex;
-            flex-wrap: nowrap;
-            overflow-x: auto;
-            overflow-y: hidden;
-            -webkit-overflow-scrolling: touch;
-            scrollbar-width: none;
-            border-bottom: 1px solid var(--daed-border);
-            margin-bottom: 0;
-            white-space: nowrap;
-        }
-        .daed-tabbar-wrap #maintabs::-webkit-scrollbar { display: none; }
-        .daed-tabbar-wrap #maintabs > li {
-            flex: 0 0 auto;
-            float: none;
-        }
-        .daed-tabbar-wrap #maintabs > li > a {
-            padding: 9px 12px;
-            font-size: 13px;
-            white-space: nowrap;
-        }
-        .daed-service-bar {
-            width: 100%;
-            justify-content: space-between;
-            padding: 2px 0 4px;
-            gap: 8px;
-        }
-        .daed-status-tag {
-            flex: 1 1 auto;
-            min-width: 0;
-            overflow: hidden;
-            text-overflow: ellipsis;
-            white-space: nowrap;
-            padding: 5px 10px;
-        }
-        .daed-service-bar .btn-group .btn {
-            min-width: 34px;
-            min-height: 30px;
-            padding: 4px 9px;
-            display: inline-flex;
-            align-items: center;
-            justify-content: center;
-        }
-        #daed-console-frame {
-            height: calc(100vh - 220px);
-            height: calc(100dvh - 220px);
-            min-height: 460px;
-        }
+    @media (max-width: 560px), (pointer:coarse) {
+        #daed-root #maintabs > li > a { padding:10px 12px; font-size:13px; }
+        #daed-root .daed-service-bar .btn { min-width:36px; min-height:36px; }
+        #daed-root #srv-status-tag { min-height:36px; padding:5px 8px; }
     }
     @media (max-width: 767px) {
         #daed-root .tab-content { margin-top: 0.45em !important; }
-        /* 通用设置表格在手机竖屏自动切换为垂直卡片堆叠，杜绝挤压与横向溢出 */
+    }
+    @container native-pane (max-width: 720px) {
+        #pane-general .daed-table-form td:empty { display: none !important; }
         .daed-table-form,
         .daed-table-form tbody,
         .daed-table-form tr,
@@ -221,15 +256,8 @@
             flex-direction: column;
             gap: 8px;
         }
-        /* 体检与网卡表在手机端顺滑横向滚动且徽章自动换行不叠字 */
-        #pane-diagnose .table-responsive {
-            border: none;
-            -webkit-overflow-scrolling: touch;
-        }
-        #pane-diagnose table {
-            min-width: 560px;
-            font-size: 12px;
-        }
+    }
+    @media (max-width: 767px) {
         .daed-badge {
             margin-bottom: 4px;
         }
@@ -239,183 +267,639 @@
             bottom: 14px;
             text-align: center;
         }
-        #daed-console-frame {
-            height: calc(100vh - 205px);
-            height: calc(100dvh - 205px);
-            min-height: 440px;
+    }
+    /* Match the available panel width even when the OPNsense sidebar is open. */
+    #pane-diagnose .daed-report { padding:clamp(14px,2.1vw,24px); }
+    #pane-diagnose .daed-report h3 { margin:0; font-size:17px; font-weight:600; color:inherit; }
+    #pane-diagnose .table-responsive { container-type:inline-size; border:0; margin-bottom:0; }
+    #pane-diagnose .table { margin-bottom:0; color:var(--ds-ink); }
+    #pane-diagnose .table th { font-size:13px; color:var(--ds-muted); font-weight:500; }
+    #pane-diagnose .table tbody tr > td, #pane-diagnose .table th {
+        overflow-wrap:anywhere; border-color:var(--ds-rule); background:none;
+        padding:10px 5px; vertical-align:middle;
+    }
+    #pane-diagnose .table tbody tr > td.text-success { color:var(--ds-good); }
+    #pane-diagnose .table tbody tr > td.text-warning { color:var(--ds-active); }
+    #pane-diagnose .daed-badge-ok { color:var(--ds-good); border-color:transparent; background:var(--ds-light); }
+    #pane-diagnose .daed-badge-warn { color:var(--ds-active); border-color:transparent; background:var(--ds-info); }
+    #pane-diagnose .daed-badge-err { color:var(--ds-error); }
+    #pane-diagnose #btn-run-diag { min-height:32px; padding:5px 10px; border-radius:7px; font-size:13px; }
+    @container (max-width: 660px) {
+        #pane-diagnose .table { display:block; width:100%; margin:0; }
+        #pane-diagnose .table thead {
+            position:absolute; width:1px; height:1px; padding:0; overflow:hidden;
+            clip-path:inset(50%); white-space:nowrap;
+        }
+        #pane-diagnose .table tbody { display:block; width:100%; }
+        #pane-diagnose .table tbody > tr {
+            display:grid; grid-template-columns:minmax(0,1fr) auto; align-items:center;
+            gap:5px 10px; padding:12px 0; background:none;
+        }
+        #pane-diagnose .table tbody > tr + tr { border-top:1px solid var(--daed-border); }
+        #pane-diagnose .table tbody > tr > td {
+            padding:0; margin:0; border:0; white-space:normal; min-width:0; font-size:13px;
+        }
+        #pane-diagnose #diag-tbody td:first-child { font-size:14px; }
+        #diag-tbody td:last-child, #nic-tbody td { grid-column:1 / -1; }
+        #diag-tbody td:nth-child(2) .daed-badge { margin:0; }
+        #pane-diagnose #nic-tbody td[data-label] { margin-top:3px; }
+        #nic-tbody td[data-label]::before {
+            content:attr(data-label); display:block; color:var(--ds-muted);
+            font:12px/1.6 system-ui,sans-serif; margin-bottom:2px;
         }
     }
+    /* Only this view may shrink below the theme's 320px body plus a scrollbar. */
+    @media (max-width: 350px) {
+        body:has(#daed-root) { min-width:0; }
+        #daed-root #diag-heading span { display:none; }
+    }
+    @container services (max-width: 410px) {
+        #daed-root #srv-rules { display:none; }
+    }
+    @container services (max-width: 310px) {
+        #daed-root #srv-ram { display:none; }
+    }
+    @media (max-width: 540px) {
+        .daed-status-tag { flex: 1 1 58px; font-size: 12px; padding: 5px 7px; }
+        #daed-root .daed-service-bar { gap:5px; padding:6px 0; }
+    }
     @media (max-width: 480px) {
-        .daed-tabbar-wrap #maintabs > li > a {
-            padding: 8px 10px;
-            font-size: 12.5px;
+        #daed-root #maintabs > li > a {
+            padding: 10px 11px;
+            font-size: 13px;
         }
-        #daed-console-frame {
-            height: calc(100vh - 195px);
-            height: calc(100dvh - 195px);
-            min-height: 420px;
-        }
+    }
+    #ds-panel, #dp-panel, #pane-diagnose .daed-report {
+        --ds-ink: #203143; --ds-muted: #5a6979; --ds-paper: #fff; --ds-back: #f1f4f8;
+        --ds-rule: #dfe5ec; --ds-active: #ae420e; --ds-good: #11745b; --ds-error: #ac3426;
+        --ds-light: #ecf8f2; --ds-info: #fff3e6; --ds-shadow: rgba(22,39,60,.08);
+        padding: 18px 22px; margin: 0 0 18px; border-radius: 13px; background: var(--ds-paper);
+        color: var(--ds-ink); border: 1px solid var(--ds-rule); font-size: 14px; line-height: 1.5;
+    }
+    #ds-panel.ds-dark, #dp-panel.ds-dark, #pane-diagnose.ds-dark .daed-report {
+        --ds-ink: #edf4fa; --ds-muted: #b3bfce; --ds-paper: #242b34; --ds-back: #171d25;
+        --ds-rule: #414c59; --ds-active: #ffad79; --ds-good: #77dfba; --ds-error: #ff9c8f;
+        --ds-light: #15392f; --ds-info: #44301e; --ds-shadow: rgba(0,0,0,.25);
+    }
+    #ds-panel [hidden] { display:none!important; }
+    #ds-panel .ds-row, #ds-panel .ds-actions, #ds-panel .ds-hgroup {
+        display:flex; gap:12px; align-items:center; flex-wrap:wrap; justify-content:space-between;
+    }
+    #ds-panel h3 { margin:1px 0 0; font-size:19px; font-weight:600; color:inherit; }
+    #ds-panel .ds-note { font-size:12px; color:var(--ds-muted); font-weight:400; }
+    #ds-panel .ds-logo { width:38px; height:38px; display:grid; place-items:center; background:#bb470e; border-radius:11px; color:#fff; font-size:19px; }
+    #ds-panel .ds-live { color:var(--ds-good); background:var(--ds-light); padding:5px 10px; font-size:13px; border-radius:8px; }
+    #ds-panel .ds-live.ds-uncertain { color:var(--ds-active); background:var(--ds-info); }
+    #ds-panel .ds-controls { display:grid; grid-template-columns:repeat(3,minmax(0,1fr)); gap:4px; background:var(--ds-back); padding:4px; border-radius:10px; margin:18px 0; }
+    #ds-panel .ds-controls button { color:var(--ds-muted); font:inherit; background:none; border:0; padding:9px 1px; border-radius:7px; min-height:40px; }
+    #ds-panel .ds-controls button[aria-pressed="true"] { background:var(--ds-paper); color:var(--ds-active); font-weight:600; box-shadow:0 1px 5px var(--ds-shadow); }
+    #ds-panel .ds-fields { display:flex; flex-wrap:wrap; gap:12px; }
+    #ds-panel .ds-fields label { flex:1 1 260px; display:block; min-width:0; margin:0; font-weight:500; font-size:13px; }
+    #ds-panel .ds-fields input { margin-top:5px; color:var(--ds-ink); border:1px solid var(--ds-rule); background:var(--ds-paper); border-radius:7px; min-height:38px; }
+    #ds-panel .ds-metrics { padding:16px 0 12px; }
+    #ds-panel .ds-side { text-align:right; }
+    #ds-panel #ds-count { font-size:24px; font-variant-numeric:tabular-nums; letter-spacing:-.4px; }
+    #ds-panel #ds-message { padding:12px 14px; color:var(--ds-ink); background:var(--ds-back); border-radius:8px; }
+    #ds-panel #ds-message.ds-warn { background:var(--ds-info); color:var(--ds-active); }
+    #ds-panel #ds-message.ds-bad { color:var(--ds-error); }
+    #ds-panel #ds-message.ds-done { background:var(--ds-light); color:var(--ds-good); }
+    #ds-panel .ds-foot { padding-top:15px; }
+    #ds-panel .btn { border-radius:7px; min-height:38px; padding-inline:14px; }
+    #ds-panel .btn-primary { background:#b5420b; border-color:#b5420b; color:#fff; }
+    @media (max-width: 680px) {
+        #ds-panel { padding:14px 12px; }
+        #ds-panel .ds-actions { width:100%; }
+        #ds-panel .btn, #ds-panel .ds-controls button { min-height:44px; }
+        #ds-panel .ds-actions .btn { flex:1; }
+        #ds-panel .ds-side { text-align:left; }
+        #ds-panel .ds-fields input { font-size:16px; }
+    }
+    #dp-panel {
+        --dp-in:#087463; --dp-out:#2b63c0; --dp-warn:#a83c12;
+        container-type:inline-size; font-variant-numeric:tabular-nums; padding:clamp(14px,2.1vw,24px);
+    }
+    #dp-panel.ds-dark { --dp-in:#69e4be; --dp-out:#91baff; --dp-warn:#ffb283; }
+    #dp-panel [hidden] { display:none!important; }
+    #dp-panel .dp-head, #dp-panel .dp-pair, #dp-panel .dp-axis, #dp-panel .dp-title, #dp-state {
+        display:flex; align-items:center; justify-content:space-between; gap:8px; flex-wrap:wrap;
+    }
+    #dp-panel .dp-title { color:var(--dp-in); gap:10px; }
+    #dp-panel h3 { margin:0; font-size:19px; font-weight:600; color:var(--ds-ink); }
+    #dp-state { font-size:12px; color:var(--ds-muted); padding:5px 10px; background:var(--ds-back); border-radius:9px; }
+    #dp-state.dp-ok { color:var(--dp-in); background:var(--ds-light); }
+    #dp-state.dp-ok:before { width:7px; height:7px; border-radius:50%; content:""; background:currentColor; }
+    #dp-panel .dp-warn { color:var(--dp-warn); }
+    #dp-empty, #dp-panel small, #dp-panel .dp-axis, #dp-panel #dp-details p { font-size:12px; color:var(--ds-muted); line-height:1.6; }
+    #dp-empty { margin-top:14px; }
+    #dp-panel .dp-main { display:grid; grid-template-columns:minmax(0,1.5fr) minmax(0,1fr); gap:26px; margin:22px 0; }
+    #dp-panel .dp-load { border-left:1px solid var(--ds-rule); padding-left:26px; }
+    #dp-panel .dp-flow, #dp-list { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:18px; }
+    #dp-panel .dp-key, #dp-panel .dp-grid span, #dp-panel .dp-pair { font-size:13px; color:var(--ds-muted); }
+    #dp-panel .dp-key { display:flex; align-items:center; gap:7px; }
+    #dp-panel .dp-key i { width:14px; height:3px; border-radius:3px; background:var(--dp-in); }
+    #dp-panel .dp-out i { background:var(--dp-out); }
+    #dp-panel strong { display:block; font-size:23px; font-weight:600; letter-spacing:-.035em; margin:3px 0; line-height:1.35; overflow-wrap:anywhere; }
+    #dp-panel strong span { font-weight:400; font-size:13px; color:var(--ds-muted); letter-spacing:0; }
+    #dp-panel .dp-pair b { color:var(--ds-ink); font-size:16px; font-weight:600; }
+    #dp-panel .dp-load .dp-pair { min-height:27px; margin-bottom:6px; }
+    #dp-panel .dp-track { background:var(--ds-back); height:7px; border-radius:8px; margin:4px 0 15px; overflow:hidden; }
+    #dp-bar { height:100%; width:0; background:var(--dp-in); border-radius:8px; }
+    #dp-spark { width:100%; display:block; height:74px; color:var(--ds-rule); margin:6px 0 3px; }
+    #dp-panel .dp-grid { display:grid; grid-template-columns:repeat(4,minmax(0,1fr)); border-block:1px solid var(--ds-rule); gap:16px; padding:18px 0; }
+    #dp-panel .dp-grid > div { min-width:0; }
+    #dp-details summary { cursor:pointer; font-size:13px; font-weight:500; padding:15px 0 0; color:var(--ds-muted); }
+    #dp-details summary:focus-visible { outline:2px solid var(--dp-out); outline-offset:3px; }
+    #dp-list { margin:12px 0; gap:5px 24px; }
+    #dp-list .dp-pair { padding:6px 0; border-bottom:1px solid var(--ds-rule); }
+    #dp-list .dp-pair b { font-size:13px; font-weight:500; overflow-wrap:anywhere; }
+    #dp-panel #dp-details p { margin-bottom:0; }
+    @container (max-width:760px) {
+        #dp-panel .dp-grid { grid-template-columns:repeat(2,minmax(0,1fr)); }
+        #dp-panel .dp-main { grid-template-columns:minmax(0,1fr); gap:12px; margin:18px 0; }
+        #dp-panel .dp-load { border-left:0; border-top:1px solid var(--ds-rule); padding:15px 0 0; }
+        #dp-list { grid-template-columns:minmax(0,1fr); gap:0; }
+    }
+    @container (max-width:405px) {
+        #dp-panel strong { font-size:20px; }
+        #dp-panel .dp-head { gap:10px; }
+        #dp-panel .dp-grid, #dp-panel .dp-flow { column-gap:8px; }
+        #dp-panel .dp-title { gap:5px; }
+        #dp-panel h3 { font-size:17px; }
+        #dp-state { font-size:11px; padding:4px 7px; }
+    }
+    #dr-panel { container-type:inline-size; }
+    #dr-panel [hidden], #pane-general #dr-options[hidden] { display:none!important; }
+    #dr-panel .dr-head, #dr-panel .dr-actions, #dr-options .dr-line, #dr-panel .dr-line {
+        display:flex; align-items:center; flex-wrap:wrap; gap:9px;
+    }
+    #dr-panel .dr-head { justify-content:space-between; gap:12px; }
+    #dr-panel #dr-label { padding:4px 10px; border-radius:7px; font-size:13px;
+        background:var(--ds-back); color:var(--ds-muted); }
+    #dr-panel #dr-label.dr-good { background:var(--ds-light); color:var(--ds-good); }
+    #dr-panel #dr-label.dr-warn { background:var(--ds-info); color:var(--ds-active); }
+    #dr-panel .dr-stats { display:grid; grid-template-columns:repeat(4,minmax(0,1fr));
+        padding:16px 0; gap:10px; }
+    #dr-panel .dr-stats div { padding:13px 15px; border-radius:10px; background:var(--ds-back); }
+    #dr-panel .dr-stats span, #dr-panel .dr-note, #dr-panel .dr-stats small {
+        font-size:12px; font-weight:400; line-height:1.55; color:var(--ds-muted); overflow-wrap:anywhere;
+    }
+    #dr-panel .dr-stats b { display:block; font-size:23px; font-weight:600; font-variant-numeric:tabular-nums;
+        margin:3px 0; line-height:1.25; color:var(--ds-ink); }
+    #dr-panel .dr-actions { margin-top:14px; }
+    #dr-panel #dr-time { display:flex; flex-wrap:wrap; gap:3px 16px; }
+    #dr-panel #dr-time span { white-space:nowrap; }
+    #dr-panel .btn, #dr-options .btn { border-radius:7px; min-height:36px; }
+    #dr-panel .btn:focus:not(:focus-visible), #dr-options .btn:focus:not(:focus-visible) { outline:0; }
+    #dr-panel .btn:focus-visible, #dr-options .btn:focus-visible { outline:2px solid currentColor; outline-offset:3px; }
+    #dr-panel .btn-primary { background:#b5420b; border-color:#b5420b; }
+    #dr-panel a, #dr-options a { color:var(--ds-active,#bc450f); }
+    #dr-panel .dr-summary, #dr-panel .dr-confirm { margin-top:12px; padding:12px 14px;
+        border-radius:8px; background:var(--ds-back); line-height:1.65; overflow-wrap:anywhere; }
+    #dr-panel .dr-confirm { background:var(--ds-info); }
+    #dr-panel .dr-confirm .dr-actions { margin-top:8px; }
+    #dr-panel .dr-notice { color:var(--ds-error); margin:10px 0 0; }
+    #dr-audit { margin-top:16px; padding-top:15px; border-top:1px solid var(--ds-rule); }
+    #dr-audit .da-title { display:flex; flex-wrap:wrap; justify-content:space-between; align-items:center; gap:10px; }
+    #dr-audit .da-title strong { font-size:15px; font-weight:600; }
+    #dr-audit .da-title .dr-note { display:block; margin-top:3px; }
+    #dr-audit #da-button { color:var(--ds-active); background:var(--ds-paper); border:1px solid var(--ds-rule);
+        font-weight:500; padding:6px 13px; white-space:normal; }
+    #dr-audit #da-button:hover { background:var(--ds-info); }
+    #dr-audit .da-grid { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:12px; margin-top:13px; align-items:start; }
+    #dr-audit .da-card { border-radius:10px; border:1px solid var(--ds-rule); min-width:0; padding:15px;
+        background:var(--ds-paper); overflow-wrap:anywhere; font-variant-numeric:tabular-nums; }
+    #dr-audit .da-cap { display:flex; align-items:center; justify-content:space-between; gap:6px; flex-wrap:wrap;
+        font-size:15px; font-weight:600; }
+    #dr-audit .da-badge { font-size:12px; font-weight:500; border-radius:6px; padding:3px 8px;
+        background:var(--ds-info); color:var(--ds-active); }
+    #dr-audit .da-badge.da-ok { color:var(--ds-good); background:var(--ds-light); }
+    #dr-audit .da-badge.da-bad, #dr-audit .da-severe { color:var(--ds-error); }
+    #dr-audit .da-pair { display:flex; align-items:baseline; flex-wrap:wrap; justify-content:space-between;
+        gap:4px 10px; padding:8px 0; border-top:1px solid var(--ds-rule); }
+    #dr-audit .da-counts { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); column-gap:22px; }
+    #dr-audit .da-pair span { color:var(--ds-muted); font-size:13px; }
+    #dr-audit .da-pair b { font-weight:500; }
+    #dr-audit .da-lead { font-size:14px; margin:8px 0 12px; }
+    #dr-audit details { margin-top:8px; }
+    #dr-audit summary { display:list-item; color:var(--ds-active); cursor:pointer; font-size:13px; padding:6px 0; }
+    #dr-audit .da-list { list-style:none; padding:0; margin:0; }
+    #dr-audit .da-list li { font-size:13px; line-height:1.6; padding:8px 0; border-top:1px solid var(--ds-rule); }
+    #dr-audit .da-list b { display:block; font-weight:600; }
+    #dr-audit .da-foot { display:flex; align-items:center; flex-wrap:wrap; justify-content:space-between; gap:9px; margin-top:12px; }
+    #dr-audit .da-foot .dr-note { flex:1 1 180px; }
+    #dr-audit summary:focus-visible { outline:2px solid var(--ds-active); outline-offset:2px; }
+    @container (max-width:405px) {
+        #dr-audit .da-counts { grid-template-columns:minmax(0,1fr); }
+    }
+    @container (max-width:805px) {
+        #dr-audit .da-grid { grid-template-columns:minmax(0,1fr); }
+        #dr-audit .da-card { padding:12px; }
+    }
+    @container (max-width:540px) {
+        #dr-audit #da-button, #dr-audit .da-foot .btn { width:100%; min-height:42px; }
+    }
+    #da-egress { margin-top:12px; container:egress / inline-size; }
+    #da-egress[hidden] { display:none; }
+    #da-egress .eg-counts + .dr-note { margin:4px 0 12px; }
+    #da-egress .eg-overflow { margin-bottom:8px; }
+    #da-egress .eg-row { display:grid; grid-template-columns:minmax(0,1.3fr) repeat(2,minmax(0,1fr)) minmax(0,1.35fr);
+        align-items:stretch; gap:12px; padding:12px 0; border-top:1px solid var(--ds-rule); }
+    #da-egress .eg-name, #da-egress .eg-note { align-self:center; }
+    #da-egress .eg-row>div { min-width:0; overflow-wrap:anywhere; }
+    #da-egress .eg-side { padding:10px 12px; background:var(--ds-back); border:1px solid var(--ds-rule); border-radius:9px;
+        font-variant-numeric:tabular-nums; }
+    #da-egress .eg-label { display:flex; justify-content:space-between; align-items:center; gap:4px; flex-wrap:wrap; font-size:13px; }
+    #da-egress .eg-side b { display:block; font-size:19px; font-weight:600; line-height:1.55; }
+    #da-egress .eg-row .dr-note { display:block; margin:2px 0 0; }
+    #da-egress .eg-chosen { background:var(--ds-light); border-color:var(--ds-good); }
+    #da-egress .eg-chosen .eg-label strong { color:var(--ds-good); font-size:12px; }
+    #da-egress .eg-note b, #da-egress .eg-name strong { font-weight:600; }
+    @container egress (max-width:780px) {
+        #da-egress .eg-row { grid-template-columns:repeat(2,minmax(0,1fr)); gap:8px; align-items:stretch; }
+        #da-egress .eg-name, #da-egress .eg-note { grid-column:1/-1; display:flex; flex-wrap:wrap; align-items:baseline; gap:4px 10px; }
+        #da-egress .eg-side { padding:9px; }
+    }
+    @container egress (max-width:285px) {
+        #da-egress .eg-row { grid-template-columns:minmax(0,1fr); }
+    }
+    #da-cross { margin-top:12px; container:da-cross / inline-size; }
+    #da-cross .cx-tools, #da-cross .cx-controls { display:flex; flex-wrap:wrap; align-items:center; gap:8px; }
+    #da-cross .cx-tools { justify-content:space-between; margin:12px 0; }
+    #da-cross .cx-segment { display:inline-flex; border-radius:9px; background:var(--ds-back); padding:3px; }
+    #da-cross button { min-height:32px; color:var(--ds-muted); border:1px solid transparent; border-radius:7px;
+        background:transparent; padding:5px 11px; font-size:13px; line-height:1.4; font-weight:500; }
+    #da-cross button:hover { color:var(--ds-active); }
+    #da-cross button:focus-visible { outline:2px solid var(--ds-active); outline-offset:1px; }
+    #da-cross button[aria-pressed=true] { color:var(--ds-ink); background:var(--ds-paper);
+        box-shadow:0 1px 3px var(--ds-shadow); border-color:var(--ds-rule); }
+    #da-cross .cx-more, #da-cross .cx-filter[aria-pressed=true] { color:var(--ds-active); }
+    #da-cross .cx-filter { border-color:var(--ds-rule); }
+    #da-cross .cx-alert { padding:10px 12px; color:var(--ds-active); background:var(--ds-info);
+        border-radius:8px; font-size:13px; line-height:1.6; margin-bottom:9px; }
+    #da-cross .cx-table { border:1px solid var(--ds-rule); border-radius:9px; overflow:hidden; margin-bottom:8px; }
+    #da-cross .cx-row { display:grid; grid-template-columns:minmax(0,1.3fr) minmax(0,1fr) minmax(0,1.12fr)
+        minmax(0,.95fr) repeat(2,minmax(0,1.1fr)); align-items:center; border-top:1px solid var(--ds-rule);
+        padding:9px 12px; gap:5px 12px; font-size:13px; line-height:1.52; }
+    #da-cross .cx-head { border:0; color:var(--ds-muted); background:var(--ds-back); font-size:12px; }
+    #da-cross .cx-name { font-weight:600; font-size:14px; }
+    #da-cross .cx-toggle { color:inherit; font:inherit; min-height:30px; padding:2px 5px;
+        margin:-3px -5px; text-align:left; display:inline-flex; gap:9px; align-items:center; }
+    #da-cross .cx-toggle:after { content:""; width:6px; height:6px; border:solid currentColor;
+        border-width:0 1.5px 1.5px 0; transform:rotate(45deg); opacity:.65; margin-top:-3px; flex:none; }
+    #da-cross .cx-toggle[aria-expanded=true]:after { transform:rotate(-135deg); margin-top:3px; }
+    #da-cross .cx-toggle:hover, #da-cross .cx-toggle[aria-expanded=true] { color:var(--ds-active); }
+    #da-cross .cx-content { padding:12px; background:var(--ds-back); border-top:1px solid var(--ds-rule);
+        display:grid; gap:7px; font-size:13px; line-height:1.55; overflow-wrap:anywhere; }
+    #da-cross .cx-step { display:grid; grid-template-columns:5.8em minmax(0,1fr); gap:10px; }
+    #da-cross .cx-step strong { color:var(--ds-muted); font-weight:500; }
+    #da-cross .cx-hit .cx-name, #da-cross .cx-hit .cx-count { color:var(--ds-active); }
+    #da-cross .cx-hit { box-shadow:inset 3px 0 0 var(--ds-active); }
+    #da-cross .cx-num { color:var(--ds-muted); font-size:12px; margin-left:4px; }
+    #da-cross .cx-notes { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); column-gap:22px; }
+    #da-cross .dr-note { margin:6px 0; }
+    #da-cross .cx-inline { display:none; }
+    #da-cross .cx-controls .cx-more { padding-inline:4px; }
+    @container da-cross (max-width:745px) {
+        #da-cross .cx-head { display:none; }
+        #da-cross .cx-row:nth-child(2) { border:0; }
+        #da-cross .cx-row { grid-template-columns:repeat(2,minmax(0,1fr)); gap:7px 15px; padding:12px; }
+        #da-cross .cx-name, #da-cross .cx-count { grid-column:1 / -1; }
+        #da-cross .cx-count { grid-row:2; }
+        #da-cross .cx-inline { display:block; color:var(--ds-muted); font-size:12px; }
+        #da-cross .cx-count .cx-inline { display:inline-block; padding-right:8px; }
+        #da-cross .cx-notes { grid-template-columns:minmax(0,1fr); }
+        #da-cross button { min-height:38px; }
+    }
+    @container da-cross (max-width:400px) {
+        #da-cross .cx-tools { align-items:stretch; flex-direction:column; }
+        #da-cross .cx-segment button { flex:1; padding:6px 3px; }
+        #da-cross .cx-num { display:block; margin:0; }
+    }
+    #dr-options { padding:12px 0 0; }
+    #dr-options label { margin:0; font-weight:500; }
+    #dr-options .dr-line { margin-bottom:9px; gap:8px 20px; }
+    #dr-options .dr-line label { display:inline-flex; align-items:center; gap:7px; }
+    #dr-options input[type=checkbox] { margin:0; }
+    #dr-options #f-route-keep { margin:6px 0; }
+    #dr-options #dr-options-preview { font-weight:500; margin-top:8px; }
+    @container (max-width:740px) {
+        #dr-panel .dr-stats { grid-template-columns:repeat(2,minmax(0,1fr)); }
+        #dr-panel .dr-actions .btn { flex:auto; min-height:42px; }
+    }
+    @container (max-width:540px) {
+        #dr-panel .dr-actions { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); }
+        #dr-panel .dr-actions .btn { white-space:normal; padding:6px; }
+        #dr-panel #dr-time { display:grid; }
+    }
+    @container (max-width:390px) {
+        #dr-panel .dr-stats { gap:7px; }
+        #dr-panel .dr-stats div { padding:10px; }
+        #dr-panel .dr-stats b { font-size:19px; }
     }
 </style>
 
 <div id="daed-root">
-    <!-- 顶部原生 OPNsense nav-tabs + 右侧精简服务状态条（完全对齐「应用识别」） -->
+    <!-- OPNsense 横向导航和独立的一行服务操作。 -->
     <div class="daed-tabbar-wrap">
-        <ul class="nav nav-tabs" id="maintabs" role="tablist">
-            <li class="active"><a href="javascript:void(0)" data-daed-tab="overview">总览</a></li>
-            <li><a href="javascript:void(0)" data-daed-tab="log">日志</a></li>
-            <li><a href="javascript:void(0)" data-daed-tab="config">配置</a></li>
-            <li><a href="javascript:void(0)" data-daed-tab="dns">DNS</a></li>
-            <li><a href="javascript:void(0)" data-daed-tab="routing">路由</a></li>
-            <li><a href="javascript:void(0)" data-daed-tab="group">群组</a></li>
-            <li><a href="javascript:void(0)" data-daed-tab="node">节点</a></li>
-            <li><a href="javascript:void(0)" data-daed-tab="subscription">订阅</a></li>
-            <li><a href="javascript:void(0)" data-daed-tab="general">通用设置</a></li>
-            <li><a href="javascript:void(0)" data-daed-tab="diagnose">体检与网卡</a></li>
+        <ul class="nav nav-tabs" id="maintabs" role="tablist" aria-label="Rust DAED">
+            <li role="presentation" class="active"><a id="daed-tab-overview" role="tab" aria-selected="true" tabindex="0" aria-controls="pane-console" href="#pane-console" data-daed-tab="overview">总览</a></li>
+            <li role="presentation"><a id="daed-tab-log" role="tab" aria-selected="false" tabindex="-1" aria-controls="pane-console" href="#pane-console" data-daed-tab="log">日志</a></li>
+            <li role="presentation"><a id="daed-tab-config" role="tab" aria-selected="false" tabindex="-1" aria-controls="pane-console" href="#pane-console" data-daed-tab="config">配置</a></li>
+            <li role="presentation"><a id="daed-tab-dns" role="tab" aria-selected="false" tabindex="-1" aria-controls="pane-console" href="#pane-console" data-daed-tab="dns">DNS</a></li>
+            <li role="presentation"><a id="daed-tab-routing" role="tab" aria-selected="false" tabindex="-1" aria-controls="pane-console" href="#pane-console" data-daed-tab="routing">路由</a></li>
+            <li role="presentation"><a id="daed-tab-group" role="tab" aria-selected="false" tabindex="-1" aria-controls="pane-console" href="#pane-console" data-daed-tab="group">群组</a></li>
+            <li role="presentation"><a id="daed-tab-node" role="tab" aria-selected="false" tabindex="-1" aria-controls="pane-console" href="#pane-console" data-daed-tab="node">节点</a></li>
+            <li role="presentation"><a id="daed-tab-subscription" role="tab" aria-selected="false" tabindex="-1" aria-controls="pane-console" href="#pane-console" data-daed-tab="subscription">订阅</a></li>
+            <li role="presentation"><a id="daed-tab-general" role="tab" aria-selected="false" tabindex="-1" aria-controls="pane-general" href="#pane-general" data-daed-tab="general">通用设置</a></li>
+            <li role="presentation"><a id="daed-tab-diagnose" role="tab" aria-selected="false" tabindex="-1" aria-controls="pane-diagnose" href="#pane-diagnose" data-daed-tab="diagnose">体检与网卡</a></li>
         </ul>
 
         <div class="daed-service-bar">
-            <span class="daed-status-tag" id="srv-status-tag" title="点击「体检与网卡」查看完整运行指标">
-                <span class="daed-dot" id="srv-dot"></span>
-                <span id="srv-summary">检测中...</span>
-            </span>
-            <div class="btn-group btn-group-xs" role="group">
-                <button type="button" class="btn btn-default" id="btn-start" title="启动服务"><i class="fa fa-play"></i></button>
-                <button type="button" class="btn btn-default" id="btn-stop" title="停止并恢复原生直连"><i class="fa fa-stop"></i></button>
-                <button type="button" class="btn btn-default" id="btn-reload" title="零断流热重载"><i class="fa fa-refresh"></i></button>
-                <a href="/daed-ui/" target="_blank" rel="noopener" class="btn btn-default" id="btn-popout" title="独立标签页打开"><i class="fa fa-external-link"></i></a>
+            <button type="button" class="daed-status-tag" id="srv-status-tag" title="查看体检与网卡" aria-controls="pane-diagnose">
+                <span class="daed-dot" id="srv-dot" aria-hidden="true"></span>
+                <span id="srv-summary"><span id="srv-label">检测中…</span><span id="srv-ram"></span><span id="srv-rules"></span></span>
+            </button>
+            <div class="btn-group btn-group-xs" role="group" aria-label="DAED 服务管理">
+                <button type="button" class="btn btn-default" id="btn-start" aria-label="启动服务" title="启动服务"><i class="fa fa-play"></i></button>
+                <button type="button" class="btn btn-default" id="btn-stop" aria-haspopup="dialog" aria-controls="daed-stop-dialog" aria-label="停止并交回原有网关" title="停止并交回原有网关"><i class="fa fa-stop"></i></button>
+                <button type="button" class="btn btn-default" id="btn-reload" aria-label="重载配置" title="重载配置"><i class="fa fa-refresh"></i></button>
+                <a href="/ui/daed?daed_standalone=1" target="_blank" rel="noopener" class="btn btn-default" id="btn-popout" aria-label="独立标签页打开" title="独立标签页打开"><i class="fa fa-external-link" aria-hidden="true"></i></a>
             </div>
         </div>
     </div>
 
+    <dialog id="daed-stop-dialog" aria-labelledby="daed-stop-heading" aria-describedby="daed-stop-note">
+        <h3 id="daed-stop-heading">停止内置 DAED？</h3>
+        <p id="daed-stop-note">当前代理连接可能中断。受管设备的新连接将沿用原有防火墙和网关策略。</p>
+        <div class="daed-choices">
+            <button type="button" class="btn btn-default" id="daed-stop-cancel" autofocus>取消</button>
+            <button type="button" class="btn btn-danger" id="daed-stop-confirm">停止服务</button>
+        </div>
+    </dialog>
+
     <div class="tab-content" style="margin-top: 0.65em;">
-        <!-- 面板 A：图二 DaedNext 全功能同源无缝融合（总览/日志/配置/DNS/路由/群组/节点/订阅） -->
-        <div id="pane-console" class="content-box" style="padding: 0;">
-            <iframe id="daed-console-frame" src="about:blank" title="DaedNext 控制台"></iframe>
+        <!-- 保持同一个页面实例。切换到体检或通用设置不会丢失编辑草稿。 -->
+        <div id="pane-console" role="tabpanel" aria-labelledby="daed-tab-overview">
+            <iframe id="daed-console-frame" src="about:blank" title="DAED 控制台"></iframe>
+            <div id="daed-endpoint-error" class="alert alert-warning" role="alert" hidden>浏览器暂时无法保存此站点的接口地址。请允许站点存储后重新加载。</div>
         </div>
 
         <!-- 面板 B：OPNsense 原生「通用设置」（对齐「应用识别 → 通用设置」风格） -->
-        <div id="pane-general" class="content-box" style="display: none; padding: 0;">
-            <table class="table table-striped opnsense_standard_table_form daed-table-form" style="margin-bottom: 0;">
-                <tbody>
-                    <tr>
-                        <td><i class="fa fa-info-circle text-muted"></i> 启用服务</td>
-                        <td>
-                            <label style="font-weight:normal;margin:0;display:inline-flex;align-items:center;gap:6px;cursor:pointer;">
-                                <input type="checkbox" id="f-enabled"> 启用 Rust DAED 服务与开机自启
-                            </label>
-                            <span class="daed-help-text">关闭时自动清空 PF 顶部锚点 <code>anchor "daed"</code>，1 秒无缝回落原生直连不断网。</span>
-                        </td>
-                    </tr>
-                    <tr>
-                        <td><i class="fa fa-info-circle text-muted"></i> 托管 LAN / VLAN 接口</td>
-                        <td>
-                            <div class="daed-iface-checks" id="iface-selector">正在读取接口列表...</div>
-                            <span class="daed-help-text">仅对已勾选接口入站流量经 PF 牵引至 <code>daed0</code>，永久放行发往 OPNsense 路由器本机管理流量。</span>
-                        </td>
-                    </tr>
-                    <tr>
-                        <td><i class="fa fa-info-circle text-muted"></i> 万兆内核直连旁路</td>
-                        <td>
-                            <select class="form-control" id="f-bypass-mode" style="max-width: 420px;">
-                                <option value="geoip_cn">万兆内核直连旁路（推荐：私网 + 全量 geoip:cn 走 PF 线速直连）</option>
-                                <option value="private_only">全量精细域名分流（仅绕过私网，全部外网进 daed0 嗅探）</option>
-                            </select>
-                            <span class="daed-help-text">推荐模式自动从 <code>geoip.dat</code> 导出全量大陆 CIDR 写入 PF Radix 表 <code>&lt;daed_direct&gt;</code>，国内流量零字节进用户态。</span>
-                        </td>
-                    </tr>
-                    <tr>
-                        <td><i class="fa fa-info-circle text-muted"></i> 透明 DNS 劫持</td>
-                        <td>
-                            <label style="font-weight:normal;margin:0;display:inline-flex;align-items:center;gap:6px;cursor:pointer;">
-                                <input type="checkbox" id="f-dns-hijack"> 牵引勾选接口的 TCP / UDP 53 端口进 DAED
-                            </label>
-                            <span class="daed-help-text">防止局域网设备自设上游 DNS 导致污染，统一由 DAED DNS 规则分流。</span>
-                        </td>
-                    </tr>
-                    <tr>
-                        <td><i class="fa fa-info-circle text-muted"></i> IPv6 透明代理牵引</td>
-                        <td>
-                            <label style="font-weight:normal;margin:0;display:inline-flex;align-items:center;gap:6px;cursor:pointer;">
-                                <input type="checkbox" id="f-ipv6-proxy"> 开启 IPv6 流量牵引至 <code>daed0</code>
-                            </label>
-                            <span class="daed-help-text">若希望国内 IPv6 走原生双栈直连、海外代理仅走 IPv4，请保持关闭。</span>
-                        </td>
-                    </tr>
-                    <tr>
-                        <td><i class="fa fa-info-circle text-muted"></i> <code>daed0</code> 虚拟网卡 MTU</td>
-                        <td>
-                            <select class="form-control" id="f-tun-mtu" style="max-width: 260px;">
-                                <option value="1500">1500（标准以太网 / 推荐）</option>
-                                <option value="4096">4096（中巨帧加速）</option>
-                                <option value="9000">9000（万兆 Jumbo Frame）</option>
-                            </select>
-                        </td>
-                    </tr>
-                    <tr>
-                        <td><i class="fa fa-info-circle text-muted"></i> ConnectX / 万兆网卡 LRO 护航</td>
-                        <td>
-                            <label style="font-weight:normal;margin:0;display:inline-flex;align-items:center;gap:6px;cursor:pointer;">
-                                <input type="checkbox" id="f-disable-lro"> 仅关闭勾选 LAN 接口的 LRO，保留 RXCSUM / TXCSUM / TSO / MEXTPG
-                            </label>
-                            <span class="daed-help-text">自动穿透 VLAN / LAGG 底层物理口，全面适配 Intel X520/X540/X550/X710/E810/I225/I226、NVIDIA ConnectX-3/4/5/6/7 (PF/VF)、Broadcom、Chelsio、Marvell 与 VMXNET3/VirtIO。</span>
-                        </td>
-                    </tr>
-                    <tr>
-                        <td><i class="fa fa-info-circle text-muted"></i> WebUI 监听地址与端口</td>
-                        <td>
-                            <div style="display:flex;gap:8px;flex-wrap:wrap;max-width:420px;">
-                                <select class="form-control" id="f-listen-addr" style="flex:1;min-width:180px;">
-                                    <option value="0.0.0.0">全部地址 (0.0.0.0)</option>
-                                    <option value="127.0.0.1">仅本机回环 (127.0.0.1)</option>
+        <div id="pane-general" role="tabpanel" aria-labelledby="daed-tab-general" style="display: none;">
+            <section class="ds-panel" id="ds-panel" aria-labelledby="ds-title">
+                <header class="ds-row">
+                    <div class="ds-hgroup">
+                        <span class="ds-logo" aria-hidden="true"><svg width="23" height="23" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round"><rect x="9" y="3" width="6" height="5" rx="1.5"/><path d="M12 8v4M5 16v-4h14v4"/><rect x="2" y="16" width="6" height="5" rx="1.5"/><rect x="16" y="16" width="6" height="5" rx="1.5"/></svg></span>
+                        <div><div class="ds-note">Rust DAED · LAN</div><h3 id="ds-title">接管范围</h3></div>
+                    </div>
+                    <span class="ds-live" id="ds-live">正在核对</span>
+                </header>
+                <div class="ds-controls" role="group" aria-label="选择接管范围">
+                    <button type="button" data-scope="observe" aria-pressed="false">仅观察</button>
+                    <button type="button" data-scope="selected" aria-pressed="false">指定设备</button>
+                    <button type="button" data-scope="lan" aria-pressed="false">全部 LAN</button>
+                </div>
+                <div class="ds-fields">
+                    <label id="ds-include">指定设备
+                        <input type="text" class="form-control daed-mono" id="f-include-sources" autocomplete="off" placeholder="IP 或网段，用逗号隔开">
+                    </label>
+                    <label>排除设备 · 沿用原有网关
+                        <input type="text" class="form-control daed-mono" id="f-exclude-sources" autocomplete="off" placeholder="IP 或网段，用逗号隔开">
+                    </label>
+                </div>
+                <div class="ds-row ds-metrics">
+                    <div><div class="ds-note">近期发现的 IPv4 设备</div><b id="ds-count">—</b></div>
+                    <div class="ds-side"><strong id="ds-delta">正在读取接管范围</strong><div id="ds-summary" class="ds-note"></div></div>
+                </div>
+                <div id="ds-message" role="status" aria-live="polite"></div>
+                <div class="ds-row ds-foot">
+                    <span class="ds-note" id="ds-hint">范围单独生效，无需重启服务</span>
+                    <div class="ds-actions">
+                        <button type="button" class="btn btn-default" id="ds-cancel" hidden>立即恢复</button>
+                        <button type="button" class="btn btn-primary" id="ds-run" disabled>预检并试运行</button>
+                    </div>
+                </div>
+            </section>
+            <div class="daed-settings">
+                <table class="table table-striped opnsense_standard_table_form daed-table-form">
+                    <tbody>
+                        <tr>
+                            <td><i class="fa fa-info-circle text-muted"></i> 启用服务</td>
+                            <td>
+                                <label style="font-weight:normal;margin:0;display:inline-flex;align-items:center;gap:6px;cursor:pointer;">
+                                    <input type="checkbox" id="f-enabled"> 启用 Rust DAED 服务与开机自启
+                                </label>
+                                <span class="daed-help-text">关闭后移除插件接管规则，新连接沿用原有防火墙与网关策略。</span>
+                            </td>
+                        </tr>
+                        <tr>
+                            <td><i class="fa fa-info-circle text-muted"></i> 托管 LAN / VLAN 接口</td>
+                            <td>
+                                <div class="daed-iface-checks" id="iface-selector">正在读取接口列表...</div>
+                                <span class="daed-help-text">只处理已选接口。更换接口会改变覆盖范围，保存前请核对。</span>
+                            </td>
+                        </tr>
+                        <tr>
+                            <td><i class="fa fa-info-circle text-muted"></i> 内核旁路</td>
+                            <td>
+                                <select aria-label="内核旁路" class="form-control" id="f-bypass-mode">
+                                    <option value="geoip_cn">内置 GeoIP · 私网与大陆 IP</option>
+                                    <option value="alias_cn">ChinaRoute · 统一国内 IPv4</option>
+                                    <option value="hybrid_cn">混合模式 · ChinaRoute 与内置 GeoIP</option>
+                                    <option value="private_only">仅私网与自定义直连</option>
                                 </select>
-                                <input type="number" class="form-control" id="f-listen-port" min="1024" max="65535" value="2023" style="width:110px;">
+                                <span class="daed-help-text" id="dr-help">命中的目的地址沿用防火墙后续策略。普通 DNS 接管优先。</span>
+                                <div id="dr-options" hidden>
+                                    <div class="dr-line">
+                                        <label><input type="checkbox" id="f-route-auto">自动同步 ChinaRoute</label>
+                                        <button type="button" id="dr-options-check" class="btn btn-default btn-sm">预览地址库</button>
+                                        <a href="/ui/firewall/alias" target="_blank" rel="noopener">防火墙别名 <i class="fa fa-external-link"></i></a>
+                                    </div>
+                                    <label for="f-route-keep">联动例外 · 保留 DAED 判断</label>
+                                    <input type="text" id="f-route-keep" class="form-control daed-mono" autocomplete="off"
+                                           maxlength="3000" placeholder="可选，填写 IPv4 或网段，用逗号分隔">
+                                    <span class="daed-help-text">仅从别名新增的旁路范围中排除，原有直连保持优先。自动同步每分钟检查更改，至少每 10 分钟核对一次完整表。异常时保留上一版。</span>
+                                    <div id="dr-options-preview" role="status"></div>
+                                </div>
+                            </td>
+                        </tr>
+                        <tr>
+                            <td><i class="fa fa-info-circle text-muted"></i> 透明 DNS 劫持</td>
+                            <td>
+                                <label style="font-weight:normal;margin:0;display:inline-flex;align-items:center;gap:6px;cursor:pointer;">
+                                    <input type="checkbox" id="f-dns-hijack"> 牵引勾选接口的 TCP / UDP 53 端口进 DAED
+                                </label>
+                                <span class="daed-help-text">防止局域网设备自设上游 DNS 导致污染，统一由 DAED DNS 规则分流。</span>
+                            </td>
+                        </tr>
+                        <tr>
+                            <td><i class="fa fa-info-circle text-muted"></i> IPv6 透明代理牵引</td>
+                            <td>
+                                <label style="font-weight:normal;margin:0;display:inline-flex;align-items:center;gap:6px;cursor:pointer;">
+                                    <input type="checkbox" id="f-ipv6-proxy"> 开启 IPv6 流量牵引至 <code>daed0</code>
+                                </label>
+                                <span class="daed-help-text">关闭时 IPv6 沿用原有网关策略。开启前请为每个接口配置可识别的 IPv6 前缀。</span>
+                            </td>
+                        </tr>
+                        <tr>
+                            <td><i class="fa fa-info-circle text-muted"></i> <code>daed0</code> 虚拟网卡 MTU</td>
+                            <td>
+                                <select aria-label="虚拟网卡 MTU" class="form-control" id="f-tun-mtu">
+                                    <option value="1500">1500（标准以太网 / 推荐）</option>
+                                    <option value="4096">4096（中巨帧加速）</option>
+                                    <option value="9000">9000（万兆 Jumbo Frame）</option>
+                                </select>
+                            </td>
+                        </tr>
+                        <tr>
+                            <td><i class="fa fa-info-circle text-muted"></i> ConnectX / 万兆网卡 LRO 护航</td>
+                            <td>
+                                <label style="font-weight:normal;margin:0;display:inline-flex;align-items:center;gap:6px;cursor:pointer;">
+                                    <input type="checkbox" id="f-disable-lro"> 在对应物理接口关闭已启用的 LRO 和 TOE
+                                </label>
+                                <span class="daed-help-text">共享物理口的 VLAN 与聚合接口也会受到影响。取消勾选后请核对网卡当前设置。</span>
+                            </td>
+                        </tr>
+                        <tr>
+                            <td><i class="fa fa-info-circle text-muted"></i> WebUI 监听地址与端口</td>
+                            <td>
+                                <div class="daed-listen">
+                                    <select aria-label="WebUI 监听地址" class="form-control" id="f-listen-addr">
+                                        <option value="0.0.0.0">全部地址 (0.0.0.0)</option>
+                                        <option value="127.0.0.1">仅本机回环 (127.0.0.1)</option>
+                                    </select>
+                                    <input aria-label="WebUI 监听端口" type="number" class="form-control" id="f-listen-port" min="1024" max="65535" value="2023">
+                                </div>
+                                <span class="daed-help-text">已通过 OPNsense <code>lighttpd</code> 同源反代 <code>/daed-ui/</code> 接入，即便锁定 <code>127.0.0.1</code> 也能正常使用。</span>
+                            </td>
+                        </tr>
+                        <tr>
+                            <td><i class="fa fa-info-circle text-muted"></i> 额外内核直连目的 CIDR</td>
+                            <td>
+                                <input aria-label="额外内核直连目的 CIDR" type="text" class="form-control daed-mono" id="f-extra-direct" placeholder="例如：203.0.113.10/32, 198.51.100.20/32">
+                                <span class="daed-help-text">逗号分隔。自动并入 PF <code>&lt;daed_direct&gt;</code> 表，加速直连节点或自建 VPS 握手。</span>
+                            </td>
+                        </tr>
+                        <tr>
+                            <td></td>
+                            <td><div class="daed-save">
+                                <button type="button" class="btn btn-primary" id="btn-save-apply"><i class="fa fa-save"></i> 保存通用设置</button>
+                                <button type="button" class="btn btn-default" id="btn-reload-cfg"><i class="fa fa-undo"></i> 重置</button>
+                                <span id="save-status-msg" style="font-size:12px;"></span>
                             </div>
-                            <span class="daed-help-text">已通过 OPNsense <code>lighttpd</code> 同源反代 <code>/daed-ui/</code> 接入，即便锁定 <code>127.0.0.1</code> 也能正常使用。</span>
-                        </td>
-                    </tr>
-                    <tr>
-                        <td><i class="fa fa-info-circle text-muted"></i> 灰度测试白名单源 IP</td>
-                        <td>
-                            <input type="text" class="form-control daed-mono" id="f-include-sources" style="max-width:520px;" placeholder="留空=代理全LAN；填单IP如 192.168.1.100/32 仅灰度该设备；填 none 仅运行不牵引">
-                            <span class="daed-help-text">生产现网灰度神器：填入指定测试机 IP 后，仅该设备走本机 <code>daed0</code> 与内核旁路，全屋其余设备 100% 沿用现有架构零影响。</span>
-                        </td>
-                    </tr>
-                    <tr>
-                        <td><i class="fa fa-info-circle text-muted"></i> 免代理源 IP / 网段</td>
-                        <td>
-                            <input type="text" class="form-control daed-mono" id="f-exclude-sources" style="max-width:520px;" placeholder="例如：192.168.1.10, 192.168.1.20/32">
-                            <span class="daed-help-text">逗号分隔。填入的设备（如 NAS、下载机）在 PF 层直接放行，完全不经 <code>daed0</code>。</span>
-                        </td>
-                    </tr>
-                    <tr>
-                        <td><i class="fa fa-info-circle text-muted"></i> 额外内核直连目的 CIDR</td>
-                        <td>
-                            <input type="text" class="form-control daed-mono" id="f-extra-direct" style="max-width:520px;" placeholder="例如：203.0.113.10/32, 198.51.100.20/32">
-                            <span class="daed-help-text">逗号分隔。自动并入 PF <code>&lt;daed_direct&gt;</code> 表，加速直连节点或自建 VPS 握手。</span>
-                        </td>
-                    </tr>
-                    <tr>
-                        <td></td>
-                        <td style="padding-top:12px;padding-bottom:14px;">
-                            <button type="button" class="btn btn-primary" id="btn-save-apply"><i class="fa fa-save"></i> 保存并应用</button>
-                            <button type="button" class="btn btn-default" id="btn-reload-cfg" style="margin-left:6px;"><i class="fa fa-undo"></i> 重置</button>
-                            <span id="save-status-msg" style="margin-left:10px;font-size:12px;"></span>
-                        </td>
-                    </tr>
-                </tbody>
-            </table>
+                            </td>
+                        </tr>
+                    </tbody>
+                </table>
+            </div>
         </div>
 
         <!-- 面板 C：OPNsense 原生「体检与网卡」 -->
-        <div id="pane-diagnose" style="display: none;">
-            <div class="content-box" style="padding: 1em; margin-bottom: 1em;">
+        <div id="pane-diagnose" role="tabpanel" aria-labelledby="daed-tab-diagnose" style="display: none;">
+            <section id="dp-panel" aria-labelledby="dp-title">
+                <div class="dp-head">
+                    <div class="dp-title">
+                        <svg width="25" height="25" viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M2 13h5l3-9 4 16 3-9 1 2h4"/></svg>
+                        <h3 id="dp-title">转发性能</h3>
+                    </div>
+                    <span id="dp-state" role="status">正在读取采样</span>
+                </div>
+                <div id="dp-empty">等待读取 FreeBSD TUN 工作线程。</div>
+                <div id="dp-values" hidden>
+                    <div class="dp-main">
+                        <div class="dp-rate">
+                            <div class="dp-flow">
+                                <div><span class="dp-key"><i></i>从 TUN 读取</span><strong id="dp-rx">—</strong></div>
+                                <div><span class="dp-key dp-out"><i></i>向 TUN 写入</span><strong id="dp-tx">—</strong></div>
+                            </div>
+                            <svg id="dp-spark" aria-hidden="true" viewBox="0 0 480 74" preserveAspectRatio="none">
+                                <path d="M0 9h480M0 37h480M0 65h480" fill="none" stroke="currentColor" stroke-dasharray="3 4"/>
+                                <path id="dp-rx-line" fill="none" stroke="var(--dp-in)" stroke-width="2.3" stroke-linecap="round" stroke-linejoin="round" vector-effect="non-scaling-stroke"/>
+                                <path id="dp-tx-line" fill="none" stroke="var(--dp-out)" stroke-width="2.3" stroke-linecap="round" stroke-linejoin="round" vector-effect="non-scaling-stroke"/>
+                            </svg>
+                            <div class="dp-axis"><span id="dp-scale">最近 60 秒</span><span id="dp-at"></span></div>
+                        </div>
+                        <div class="dp-load">
+                            <div class="dp-pair"><span>线程 CPU</span><b id="dp-cpu">—</b></div>
+                            <div class="dp-track"><div id="dp-bar"></div></div>
+                            <div class="dp-pair"><span>处理耗时 P95</span><b id="dp-p95">—</b></div>
+                            <div class="dp-pair"><span>单轮最长</span><b id="dp-max">—</b></div>
+                            <small>CPU 按单核计算。耗时不含等待事件的时间。</small>
+                        </div>
+                    </div>
+                    <div class="dp-grid">
+                        <div><span>活跃 TCP</span><strong id="dp-tcp">—</strong><small id="dp-peak"></small></div>
+                        <div><span>UDP 排队</span><strong id="dp-udp">—</strong><small id="dp-queues"></small></div>
+                        <div><span>TUN 待写</span><strong id="dp-pending">—</strong><small id="dp-retry"></small></div>
+                        <div><span>累计写入失败</span><strong id="dp-failed">—</strong><small id="dp-drops"></small></div>
+                    </div>
+                    <details id="dp-details">
+                        <summary>队列与异常明细</summary>
+                        <div id="dp-list"></div>
+                        <p>速率为两次核心采样间的 IP 数据量，图中每 5 秒记录一次页面读数。P95 显示本次采样的分桶上界。计数随工作线程重启清零，成功重试不计入失败。</p>
+                    </details>
+                </div>
+            </section>
+            <section class="daed-report" id="dr-panel" aria-labelledby="dr-title">
+                <div class="dr-head">
+                    <div class="dr-line">
+                        <h3 id="dr-title" tabindex="-1">ChinaRoute 联动</h3>
+                        <span id="dr-label">读取中</span>
+                    </div>
+                    <a href="/ui/firewall/alias" target="_blank" rel="noopener">ChinaRoute <i class="fa fa-external-link"></i></a>
+                </div>
+                <div id="dr-stats" class="dr-stats" hidden>
+                    <div><span>防火墙原始条目</span><b id="dr-all">—</b><small>IPv4 和 IPv6</small></div>
+                    <div><span>IPv4 网段</span><b id="dr-ipv4">—</b><small>参与联动</small></div>
+                    <div><span>归并后前缀</span><b id="dr-compact">—</b><small>等价合并 IPv4</small></div>
+                    <div><span>内核 IPv4 旁路</span><b id="dr-active">—</b><small id="dr-verified">等待核验</small></div>
+                </div>
+                <div id="dr-time" class="dr-note"></div>
+                <div id="dr-error" class="dr-notice" role="status" hidden></div>
+                <div class="dr-actions">
+                    <button type="button" id="dr-sync" class="btn btn-primary">立即同步</button>
+                    <button type="button" id="dr-compare" class="btn btn-default" aria-controls="dr-diff">查看差异</button>
+                    <button type="button" id="dr-rollback" class="btn btn-default">恢复上一版</button>
+                    <button type="button" id="dr-settings" class="btn btn-default">联动设置</button>
+                </div>
+                <div id="dr-diff" class="dr-summary" role="status" hidden></div>
+                <div id="dr-confirm" class="dr-confirm" hidden>
+                    <div id="dr-question"></div>
+                    <div class="dr-actions">
+                        <button type="button" class="btn btn-primary" id="dr-yes">确认恢复</button>
+                        <button type="button" class="btn btn-default" id="dr-no">取消</button>
+                    </div>
+                </div>
+                <div id="dr-audit">
+                    <div class="da-title">
+                        <div>
+                            <strong>地址与路由核验</strong>
+                            <span class="dr-note" id="da-status" role="status">只读核对 IPv4、GeoSite、GeoIP、DNS 与 PF，保留当前设置。</span>
+                        </div>
+                        <button type="button" id="da-button" class="btn btn-default" aria-controls="da-results">核验地址与规则</button>
+                    </div>
+                    <div id="da-results" hidden>
+                        <div class="da-grid">
+                            <div class="da-card" id="da-ips"></div>
+                            <div class="da-card" id="da-policy"></div>
+                        </div>
+                        <section class="da-card" id="da-egress" aria-label="按访问速度选路" hidden></section>
+                        <section class="da-card" id="da-cross" aria-label="跨层核验"></section>
+                        <div class="da-foot">
+                            <span class="dr-note">普通连接命中 PF 旁路时，交回防火墙处理。单独接管的 DNS 和已排除设备按各自规则处理。</span>
+                            <button type="button" id="da-dns" class="btn btn-default">查看 DNS <i class="fa fa-arrow-right" aria-hidden="true"></i></button>
+                            <button type="button" id="da-routing" class="btn btn-default">查看路由 <i class="fa fa-arrow-right" aria-hidden="true"></i></button>
+                        </div>
+                    </div>
+                </div>
+            </section>
+            <section class="daed-report" aria-labelledby="diag-heading">
                 <div style="display:flex;align-items:center;justify-content:space-between;margin-bottom:.75em;flex-wrap:wrap;gap:8px;">
-                    <b>全链路 7 项运行体检</b>
+                    <h3 id="diag-heading">服务与网络<span> · 8 项体检</span></h3>
                     <button type="button" class="btn btn-primary btn-xs" id="btn-run-diag"><i class="fa fa-refresh"></i> 重新体检</button>
                 </div>
                 <div class="table-responsive">
-                    <table class="table table-striped table-condensed" style="margin-bottom:0;">
+                    <table class="table table-condensed">
                         <thead>
                             <tr><th style="width:240px;">检查项</th><th style="width:90px;">状态</th><th>详细信息</th></tr>
                         </thead>
@@ -424,12 +908,12 @@
                         </tbody>
                     </table>
                 </div>
-            </div>
+            </section>
 
-            <div class="content-box" style="padding: 1em;">
-                <b>主流高速网卡硬件特性与卸载剖析（Intel X540/X550/E810 · ConnectX-4/5/6/7 · VLAN/LAGG 穿透）</b>
+            <section class="daed-report" aria-labelledby="nic-heading">
+                <h3 id="nic-heading">网卡与硬件卸载</h3>
                 <div class="table-responsive" style="margin-top:.75em;">
-                    <table class="table table-striped table-condensed" style="margin-bottom:0;">
+                    <table class="table table-condensed">
                         <thead>
                             <tr><th>接口</th><th>驱动与型号识别</th><th>链路速率 / MTU</th><th>硬件加速特性</th><th>调优建议</th></tr>
                         </thead>
@@ -438,7 +922,7 @@
                         </tbody>
                     </table>
                 </div>
-            </div>
+            </section>
         </div>
     </div>
 </div>
@@ -447,9 +931,7 @@
 
 <script>
 (function() {
-    var DAED_PANELS = ['overview', 'log', 'config', 'dns', 'routing', 'group', 'node', 'subscription'];
-    var activeTab = 'overview';
-    var iframeReady = false;
+    var hostTabs = Array.from(document.querySelectorAll("#daed-root [data-daed-tab]"));
     var availableIfaces = [];
     var selectedIfaces = new Set(['lan']);
 
@@ -493,312 +975,833 @@
         return false;
     }
 
-    function ensureSameOriginEndpoint() {
+    var consoleFrame = document.getElementById('daed-console-frame');
+
+    function mountConsole() {
+        // Only set the same-origin base. DAED manages its own account and session.
+        var desired = window.location.origin + '/daed-ui/api';
         try {
-            var desired = window.location.origin + '/daed-ui/api';
-            var cur = window.localStorage.getItem('endpointURL') || '';
-            if (!cur || cur.indexOf('/daed-ui/api') === -1) {
+            if (window.localStorage.getItem('endpointURL') !== desired) {
                 window.localStorage.setItem('endpointURL', desired);
             }
-        } catch (e) {}
-    }
-
-    function buildOpnsenseSkinCss(dark) {
-        var pageBg = dark ? '#1f2329' : '#ffffff';
-        var surface = dark ? '#262b33' : '#ffffff';
-        var soft = dark ? '#2c323b' : '#f8f9fa';
-        var tint = dark ? '#323944' : '#f3f4f6';
-        var line = dark ? '#3b424d' : '#e2e5e9';
-        var text = dark ? '#e5e7eb' : '#2c2c2c';
-        var muted = dark ? '#9ca3af' : '#6c757d';
-        var primary = dark ? '#e05a2b' : '#c03e14';
-        var primarySoft = dark ? 'rgba(224,90,43,0.16)' : 'rgba(192,62,20,0.09)';
-        var primaryStrong = dark ? '#ff8559' : '#b2360e';
-
-        return [
-            '/* OPNsense native theme bridge injected by os-daed */',
-            ':root, .dark {',
-            '  --radius: 0.25rem !important;',
-            '  --background: ' + pageBg + ' !important;',
-            '  --foreground: ' + text + ' !important;',
-            '  --card: ' + surface + ' !important;',
-            '  --card-foreground: ' + text + ' !important;',
-            '  --popover: ' + surface + ' !important;',
-            '  --popover-foreground: ' + text + ' !important;',
-            '  --primary: ' + primary + ' !important;',
-            '  --primary-foreground: #ffffff !important;',
-            '  --secondary: ' + soft + ' !important;',
-            '  --secondary-foreground: ' + text + ' !important;',
-            '  --muted: ' + soft + ' !important;',
-            '  --muted-foreground: ' + muted + ' !important;',
-            '  --accent: ' + tint + ' !important;',
-            '  --accent-foreground: ' + text + ' !important;',
-            '  --border: ' + line + ' !important;',
-            '  --input: ' + line + ' !important;',
-            '  --ring: ' + primary + ' !important;',
-            '  --chart-1: ' + primary + ' !important;',
-            '  --chart-2: #15803d !important;',
-            '  --shell-page: ' + pageBg + ' !important;',
-            '  --shell-surface: ' + surface + ' !important;',
-            '  --shell-surface-soft: ' + soft + ' !important;',
-            '  --shell-surface-tint: ' + tint + ' !important;',
-            '  --shell-line: ' + line + ' !important;',
-            '  --shell-text: ' + text + ' !important;',
-            '  --shell-muted: ' + muted + ' !important;',
-            '  --shell-muted-strong: ' + text + ' !important;',
-            '  --shell-control: ' + soft + ' !important;',
-            '  --shell-control-hover: ' + tint + ' !important;',
-            '  --shell-dialog: ' + surface + ' !important;',
-            '  --shell-dialog-body: ' + pageBg + ' !important;',
-            '  --shell-dialog-header: ' + soft + ' !important;',
-            '  --shell-blue-soft: ' + primarySoft + ' !important;',
-            '  --shell-blue-strong: ' + primaryStrong + ' !important;',
-            '  --shell-mobile-nav-gap: 0px !important;',
-            '  --shell-mobile-nav-visible-gap: 0px !important;',
-            '}',
-            'html, body { background: ' + pageBg + ' !important; color: ' + text + ' !important; }',
-            /* 彻底隐藏 DaedNext 左侧墨绿边栏与移动端底部栏，导航统一由 OPNsense 顶部 nav-tabs 承载 */
-            '[data-slot="sidebar"], [data-slot="sidebar-gap"], [data-slot="sidebar-container"], .shell-mobile-nav, button[data-sidebar="trigger"] {',
-            '  display: none !important;',
-            '}',
-            '[data-slot="sidebar-inset"] {',
-            '  margin: 0 !important;',
-            '  border-radius: 0 !important;',
-            '  box-shadow: none !important;',
-            '  width: 100% !important;',
-            '  max-width: 100% !important;',
-            '  background: ' + pageBg + ' !important;',
-            '}',
-            'header.sticky {',
-            '  background: ' + soft + ' !important;',
-            '  border-bottom: 1px solid ' + line + ' !important;',
-            '  backdrop-filter: none !important;',
-            '  min-height: 44px !important;',
-            '  padding-top: 6px !important;',
-            '  padding-bottom: 6px !important;',
-            '}',
-            /* 将 DaedNext 全屏资源弹窗（配置/DNS/路由/群组/节点/订阅）完全铺平居中融入当前页：
-               使用语义 role/data-slot 配合宽容匹配，避免强绑定单一 Tailwind 像素类名；同时清掉 Tailwind v4 的独立 translate 属性 */
-            '[data-slot="dialog-overlay"] {',
-            '  background: ' + pageBg + ' !important;',
-            '  backdrop-filter: none !important;',
-            '}',
-            '[data-slot="dialog-content"].daed-opnsense-flat-panel, [data-slot="dialog-content"][class*="max-w-[1500px]"] {',
-            '  position: fixed !important;',
-            '  top: 0 !important;',
-            '  left: 0 !important;',
-            '  right: 0 !important;',
-            '  bottom: 0 !important;',
-            '  inset: 0 !important;',
-            '  margin: 0 !important;',
-            '  translate: none !important;',
-            '  transform: none !important;',
-            '  width: 100% !important;',
-            '  height: 100% !important;',
-            '  max-width: 100% !important;',
-            '  max-height: 100% !important;',
-            '  border-radius: 0 !important;',
-            '  border: none !important;',
-            '  box-shadow: none !important;',
-            '  background: ' + pageBg + ' !important;',
-            '}',
-            '[data-slot="dialog-content"].daed-opnsense-flat-panel > button[data-slot="dialog-close"], [data-slot="dialog-content"][class*="max-w-[1500px]"] > button[data-slot="dialog-close"] {',
-            '  display: none !important;',
-            '}',
-            /* 收紧总览顶部工具条与页面内边距，让首屏 8 项指标与三栏卡片更舒展 */
-            'main[data-slot="sidebar-inset"] > div {',
-            '  max-width: 100% !important;',
-            '}',
-            /* 移动端 iframe 内部深度适配（360px-640px 防横向溢出、弹窗留边、工具条紧凑换行） */
-            '@media (max-width: 640px) {',
-            '  html, body { overflow-x: hidden !important; }',
-            '  header.sticky > div { padding-left: 10px !important; padding-right: 10px !important; gap: 6px !important; flex-wrap: wrap !important; min-height: 44px !important; }',
-            '  main[data-slot="sidebar-inset"] > div { padding-left: 10px !important; padding-right: 10px !important; }',
-            '  [data-slot="dialog-content"]:not(.daed-opnsense-flat-panel) { max-width: calc(100vw - 20px) !important; width: calc(100vw - 20px) !important; max-height: 90dvh !important; }',
-            '}'
-        ].join('\n');
-    }
-
-    function injectOpnsenseSkin(doc) {
-        if (!doc || !doc.head) return;
-        var dark = isOpnsenseDark();
-        try {
-            doc.documentElement.classList.toggle('dark', dark);
-            if (!dark) doc.documentElement.classList.remove('dark');
-        } catch (e) {}
-        var styleEl = doc.getElementById('opnsense-daed-skin');
-        if (!styleEl) {
-            styleEl = doc.createElement('style');
-            styleEl.id = 'opnsense-daed-skin';
-            doc.head.appendChild(styleEl);
+        } catch (err) {
+            consoleFrame.hidden = true;
+            consoleFrame.style.display = 'none';
+            document.getElementById('daed-endpoint-error').hidden = false;
+            document.getElementById('btn-popout').removeAttribute('href');
+            return;
         }
-        styleEl.textContent = buildOpnsenseSkinCss(dark);
-    }
-
-    function syncTabHighlight(tabKey) {
-        activeTab = tabKey;
-        $('#maintabs > li').removeClass('active');
-        var link = $('#maintabs a[data-daed-tab="' + tabKey + '"]');
-        link.parent('li').addClass('active');
-        try {
-            if (window.innerWidth <= 991 && link[0] && link[0].scrollIntoView) {
-                link[0].scrollIntoView({ behavior: 'smooth', inline: 'center', block: 'nearest' });
-            }
-        } catch (e) {}
-    }
-
-    function readHashPanel(win) {
-        var h = (win && win.location && win.location.hash) || '';
-        if (h.indexOf('/setup') !== -1) return { isSetup: true, panel: 'overview' };
-        var qIdx = h.indexOf('?');
-        var qs = qIdx !== -1 ? h.slice(qIdx + 1) : ((win.location.search || '').replace(/^\?/, ''));
-        var params = new URLSearchParams(qs);
-        return { isSetup: false, panel: params.get('panel') || 'overview' };
-    }
-
-    function switchDaedPanelInFrame(panelKey) {
-        var frame = document.getElementById('daed-console-frame');
-        try {
-            var win = frame.contentWindow;
-            var doc = frame.contentDocument || (win && win.document);
-            if (!win || !doc) return false;
-            injectOpnsenseSkin(doc);
-
-            var st = readHashPanel(win);
-            if (st.isSetup) return true;
-
-            /* 优先通过隐藏侧边栏对应索引按钮驱动 React 内部状态（零刷新、无视语言） */
-            var idx = DAED_PANELS.indexOf(panelKey);
-            var navBtns = doc.querySelectorAll('[data-slot="sidebar-menu-button"]');
-            if (idx >= 0 && navBtns && navBtns.length >= DAED_PANELS.length) {
-                navBtns[idx].click();
-                return true;
-            }
-            /* 兜底通过 HashRouter 参数切换 */
-            var targetHash = panelKey === 'overview' ? '#/' : ('#/?panel=' + encodeURIComponent(panelKey));
-            if (win.location.hash !== targetHash) {
-                win.location.hash = targetHash;
-            }
+        // A saved pop-out link must work before this browser has visited the console.
+        // Never accept a host, API path or redirect destination from the query string.
+        var params = new URLSearchParams(window.location.search);
+        if (params.get('daed_standalone') === '1') {
+            var key = params.get('panel');
+            var section = appKeys.includes(key) && key !== 'overview' ? '#/?panel=' + key : '';
+            window.location.replace('/daed-ui/' + section);
             return true;
-        } catch (e) {
-            return false;
         }
+        consoleFrame.src = '/daed-ui/#/';
+    }
+
+    // Use the workspace width supplied by OPNsense. Measure natural content,
+    // never document.scrollHeight (which includes the previous frame height).
+    var contentObserver, portalObserver, viewportFrame;
+    var pageHead = document.querySelector('.page-head'), pageFoot;
+
+    function fixedEdge(element, edge, fallback) {
+        return element && element.offsetHeight && getComputedStyle(element).position === 'fixed'
+            ? element.getBoundingClientRect()[edge] : fallback;
+    }
+
+    function sizeConsole() {
+        var content = document.querySelector('#daed-root > .tab-content');
+        if (!content.offsetWidth) return;
+        var top = content.getBoundingClientRect().top + window.scrollY;
+        // The footer can be parsed after this plugin script.
+        if (!pageFoot) pageFoot = document.querySelector('.page-foot');
+        var foot = window.innerHeight - fixedEdge(pageFoot, 'top', window.innerHeight);
+        var outerStyle = document.getElementById('daed-root').style;
+        outerStyle.setProperty('--daed-top', Math.ceil(fixedEdge(pageHead, 'bottom', 0) + 6) + 'px');
+        outerStyle.setProperty('--daed-bottom', Math.ceil(foot + 6) + 'px');
+        var offset = Math.ceil(top + foot + 16);
+        var available = Math.max(0, window.innerHeight - offset) + 'px';
+        content.style.setProperty('--daed-page', available);
+        consoleFrame.style.setProperty('--daed-offset', offset + 'px');
+        var win = appWindow();
+        if (win) {
+            win.document.documentElement.style.setProperty('--daed-page', available);
+        }
+        queueViewport();
+    }
+
+    // A dialog centered in the entire document can be offscreen on long pages.
+    // Bound its native max-height and center to the unobscured part of the frame.
+    function queueViewport() {
+        if (viewportFrame) return;
+        viewportFrame = requestAnimationFrame(function() {
+            viewportFrame = null;
+            var win = appWindow();
+            if (!win || !consoleFrame.offsetWidth) return;
+            var rect = consoleFrame.getBoundingClientRect();
+            var view = window.visualViewport;
+            var start = view ? view.offsetTop : 0;
+            var end = view ? start + view.height : window.innerHeight;
+            var top = Math.max(0, Math.max(start, fixedEdge(pageHead, 'bottom', 0)) - rect.top);
+            var bottom = Math.min(rect.height, Math.min(end, fixedEdge(pageFoot, 'top', end)) - rect.top);
+            if (bottom <= top) return;
+            win.document.documentElement.toggleAttribute('data-daed-tight', bottom - top < 360);
+            var style = win.document.documentElement.style;
+            if (!lanValue || !lanValue.isConnected) renderLanSummary();
+            // The description may sit beside the toolbar or wrap below it. Use
+            // the actual start of the panel, independent of dialog/iframe height.
+            var pane = win.document.querySelector('#workspace-main .workspace-heading + *');
+            if (pane) {
+                var lead = Math.ceil(pane.getBoundingClientRect().top + win.scrollY) + 'px';
+                if (style.getPropertyValue('--daed-lead') !== lead) style.setProperty('--daed-lead', lead);
+            }
+            style.setProperty('--daed-center', Math.round((top + bottom) / 2) + 'px');
+            style.setProperty('--daed-view', Math.floor(bottom - top) + 'px');
+            style.setProperty('--daed-above', Math.ceil(top) + 'px');
+            style.setProperty('--daed-below', Math.ceil(rect.height - bottom) + 'px');
+        });
+    }
+
+    // The eight native tabs and DAED's shortcuts share the same HashRouter.
+    // Never rebuild the frame to change a page, guess button indexes, or rewrite history.
+    var appTabs = hostTabs.filter(function(t) { return t.getAttribute('aria-controls') === 'pane-console'; });
+    var appKeys = appTabs.map(function(t) { return t.dataset.daedTab; });
+    var selectedTab = 'overview', pendingPanel = null, connected = false;
+
+    function showTab(tabKey) {
+        var tab = hostTabs.find(function(t) { return t.dataset.daedTab === tabKey; });
+        if (!tab) return;
+        if(selectedTab==='diagnose' && tabKey!=='diagnose')hideAudit();
+        selectedTab = tabKey;
+        var panel = tab.getAttribute('aria-controls');
+        hostTabs.forEach(function(t) {
+            var active = t === tab;
+            t.setAttribute('aria-selected', String(active));
+            t.tabIndex = active ? 0 : -1;
+            t.parentElement.classList.toggle('active', active);
+        });
+        ['pane-console', 'pane-general', 'pane-diagnose'].forEach(function(id) {
+            document.getElementById(id).style.display = id === panel ? '' : 'none';
+        });
+        document.getElementById(panel).setAttribute('aria-labelledby', tab.id);
+        var popout = document.getElementById('btn-popout');
+        if (popout.hasAttribute('href') && panel === 'pane-console') {
+            popout.setAttribute('href', '/ui/daed?daed_standalone=1' + (tabKey === 'overview' ? '' : '&panel=' + tabKey));
+        }
+        revealActiveTab();
+        sizeConsole();
+    }
+
+    // A narrower window or a newly expanded OPNsense sidebar can conceal a
+    // previously selected tab. Only move the local strip, never the document.
+    function revealActiveTab() {
+        var strip = document.getElementById('maintabs');
+        if (!strip.clientWidth || strip.scrollWidth <= strip.clientWidth) return;
+        var tab = strip.querySelector('[aria-selected="true"]');
+        if (!tab) return;
+        var area = strip.getBoundingClientRect(), item = tab.getBoundingClientRect();
+        if (item.left < area.left - 1 || item.right > area.right + 1) {
+            strip.scrollLeft += item.left - area.left - (strip.clientWidth - item.width) / 2;
+        }
+    }
+
+    // DAED's portable global.lanInterface can name a Linux NIC. In this host,
+    // interception follows the saved OPNsense LAN selection, not that template.
+    // Keep the editor, imported file and original React value intact.
+    var savedLan = [], reportLan = [], lanValue;
+    function renderLanSummary() {
+        var win = appWindow();
+        if (!win || selectedTab !== 'overview') return;
+        if (!lanValue || lanValue.ownerDocument !== win.document || !lanValue.isConnected) {
+            var grid = win.document.querySelector('#workspace-main .summary-panel .grid.grid-cols-2.content-start');
+            if (!grid) return;
+            var tile = Array.from(grid.children).find(function(item) {
+                return item.firstElementChild && /\bLAN\b/i.test(item.firstElementChild.textContent)
+                    && item.querySelector(':scope > div > strong');
+            });
+            if (!tile) return;
+            lanValue = win.document.createElement('div');
+            lanValue.className = 'daed-lan';
+            var name = win.document.createElement('strong'), detail = win.document.createElement('span');
+            name.className = 'block text-base font-bold leading-none text-foreground sm:text-lg';
+            detail.className = 'mt-1 block text-xs text-muted-foreground leading-snug';
+            lanValue.append(name, detail);
+            tile.appendChild(lanValue);
+        }
+        var ports = reportLan.length ? reportLan : savedLan;
+        var names = [], networks = [];
+        ports.forEach(function(port) {
+            if (!port.device || names.includes(port.device)) return;
+            names.push(port.device);
+            var item = availableIfaces.find(function(n) { return n.device === port.device; });
+            if (item && item.cidr && !networks.includes(item.cidr)) networks.push(item.cidr);
+        });
+        var value = names.join(', ') || '—';
+        var info = networks.join('\n') || 'OPNsense';
+        if (lanValue.firstChild.textContent !== value) lanValue.firstChild.textContent = value;
+        if (lanValue.lastChild.textContent !== info) lanValue.lastChild.textContent = info;
+        renderGeoSources(win,lanValue.parentElement.parentElement);
+    }
+
+    function renderGeoSources(win, grid) {
+        var r=(lastTelemetry||{}).chinaroute||{};
+        var isUnified=r.enabled && r.mode==='alias_cn';
+        var english=/^en/i.test(win.document.documentElement.lang) &&
+            !/[\u4e00-\u9fff]/.test(grid.firstElementChild.textContent);
+        function tr(zh,en){return english?en:zh;}
+        grid.querySelectorAll(':scope > .relative:has(> .absolute)').forEach(function(tile){
+            var heading=tile.querySelector('.absolute + div');
+            if (!heading || !/^geo(site|ip)$/i.test(heading.textContent.trim())) return;
+            var site=/site/i.test(heading.textContent);
+            var note=tile.querySelector('.daed-geo-role');
+            if(!note){
+                note=win.document.createElement('small');
+                note.className='daed-geo-role text-muted-foreground';
+                tile.appendChild(note);
+            }
+            var role=site?tr('域名分流与 DNS','Domains and DNS'):
+                isUnified?tr('私网、Telegram 等','Private IPs, Telegram and more'):tr('地区与专用 IP 段','Regions and special IP ranges');
+            if(note.textContent!==role)note.textContent=role;
+        });
+        var link=grid.querySelector('.daed-geo-route');
+        if(!r.enabled){
+            if(link)link.remove();
+            return;
+        }
+        if(!link){
+            link=win.document.createElement('button');
+            link.type='button';
+            link.className='daed-geo-route border border-border bg-muted/30 rounded-lg text-foreground';
+            var title=win.document.createElement('span'), detail=win.document.createElement('span');
+            detail.className='text-primary';
+            link.append(title,detail);
+            link.addEventListener('click',function(){
+                activateTab('diagnose');
+                ds('dr-title').focus({preventScroll:true});
+                ds('dr-panel').scrollIntoView({block:'center'});
+            });
+            grid.appendChild(link);
+        }
+        var titleText=isUnified?tr('国内 IPv4 · ChinaRoute','CN IPv4 · ChinaRoute'):tr('混合旁路 · ChinaRoute','Hybrid · ChinaRoute');
+        var live=lastTelemetry.status==='running' && (lastTelemetry.pf||{}).direct_table==='daed_route4';
+        var bad=r.error || !live || (isUnified && (!r.revision || r.coreRevision!==r.revision))
+            || lastTelemetry.pf.direct_table_entries!==r.entries
+            || (r.auto && !r.hold && r.checked && Date.now()/1000-r.checked>840);
+        var detailText=(bad?tr('待核对','Review'):r.hold?tr('已暂停','Paused'):
+           r.auto?tr('自动同步','Auto sync'):tr('手动同步','Manual sync'))+'  ›';
+        if(link.firstChild.textContent!==titleText)link.firstChild.textContent=titleText;
+        if(link.lastChild.textContent!==detailText)link.lastChild.textContent=detailText;
+    }
+
+    function explainGeoSource(dialog) {
+        var title=dialog.querySelector('[data-slot="dialog-title"]');
+        var input=dialog.querySelector('input:not([type]), input[type="text"], input[type="url"]');
+        if(!title || !/^geo(site|ip)\b/i.test(title.textContent.trim()) ||
+           !input || dialog.querySelector('.daed-geo-help')) return;
+        var site=/site/i.test(title.textContent);
+        var r=(lastTelemetry||{}).chinaroute||{};
+        var cn=r.enabled && r.mode==='alias_cn';
+        var zh=/[\u4e00-\u9fff]/.test(title.textContent);
+        var note=dialog.ownerDocument.createElement('p');
+        note.id='daed-geo-purpose';
+        note.className='daed-geo-help text-muted-foreground';
+        note.textContent=zh?(site?'按域名选择 DNS 和分流策略。这里更新域名列表，不会更改 ChinaRoute。':
+            cn?'用于私网、Telegram 和其他地区的 IP 规则。国内 IPv4 由防火墙的 ChinaRoute 统一提供。':
+            '提供各地区、私网和 Telegram 的 IP 网段。ChinaRoute 在防火墙别名中单独维护。'):
+            (site?'Domain lists for DNS and routing. Updates leave ChinaRoute unchanged.':
+             cn?'Private IPs, Telegram and other regions. ChinaRoute supplies CN IPv4 for both PF and DAED.':
+             'Regions, private IPs and Telegram. ChinaRoute is maintained in the firewall aliases.');
+        title.parentElement.appendChild(note);
+        input.setAttribute('aria-describedby',((input.getAttribute('aria-describedby')||'')+' '+note.id).trim());
+    }
+
+    function appWindow() {
+        try {
+            var win = consoleFrame.contentWindow;
+            // A navigation can already expose /daed-ui/ before the new HTML root exists.
+            if (win && win.location.origin === window.location.origin &&
+                win.location.pathname === '/daed-ui/' && win.document.documentElement) return win;
+        } catch (e) { /* An HTTP error page might not share our origin. */ }
+        return null;
+    }
+
+    function currentRoute(win) {
+        var hash = win.location.hash || '#/';
+        var split = hash.indexOf('?');
+        if ((split < 0 ? hash : hash.slice(0, split)) !== '#/') return null;
+        var params = new URLSearchParams(split < 0 ? '' : hash.slice(split + 1));
+        var key = params.get('panel');
+        return {params:params, key:appKeys.includes(key) ? key : 'overview'};
+    }
+
+    function syncPanel() {
+        var win = appWindow();
+        if (!win || !appKeys.includes(selectedTab)) return;
+        var route = currentRoute(win);
+        if (route && route.key !== selectedTab) showTab(route.key);
     }
 
     function activateTab(tabKey) {
-        syncTabHighlight(tabKey);
-        var isConsole = DAED_PANELS.indexOf(tabKey) !== -1;
-        document.getElementById('pane-console').style.display = isConsole ? 'block' : 'none';
-        document.getElementById('pane-general').style.display = tabKey === 'general' ? 'block' : 'none';
-        document.getElementById('pane-diagnose').style.display = tabKey === 'diagnose' ? 'block' : 'none';
-
-        if (isConsole) {
-            ensureSameOriginEndpoint();
-            var frame = document.getElementById('daed-console-frame');
-            if (!iframeReady) {
-                iframeReady = true;
-                frame.src = window.location.origin + '/daed-ui/' + (tabKey === 'overview' ? '#/' : ('#/?panel=' + encodeURIComponent(tabKey)));
-            } else {
-                switchDaedPanelInFrame(tabKey);
-            }
-        } else if (tabKey === 'diagnose') {
-            runDiagnostics();
+        if (!appKeys.includes(tabKey)) {
+            showTab(tabKey);
+            if (tabKey === 'diagnose') runDiagnostics();
+            return;
         }
+        var win = connected && appWindow();
+        if (!win) {
+            pendingPanel = tabKey;
+            showTab(tabKey);
+            return;
+        }
+        var route = currentRoute(win);
+        // Let the native account setup and sign-in flows finish first.
+        if (!route) {
+            showTab('overview');
+            return;
+        }
+        if (tabKey === route.key) {
+            showTab(tabKey);
+            return;
+        }
+        // Those overlays also block navigation in the standalone DAED application.
+        var modal = win.document.querySelector('[role="dialog"][data-state="open"],[role="alertdialog"][data-state="open"]');
+        if (modal) {
+            showTab(route.key);
+            showToast('请先完成或关闭当前窗口，再切换页面。');
+            consoleFrame.focus({preventScroll:true});
+            return;
+        }
+        if (tabKey === 'overview') route.params.delete('panel');
+        else route.params.set('panel', tabKey);
+        var query = route.params.toString();
+        showTab(tabKey);
+        win.location.hash = '#/' + (query ? '?' + query : '');
+        if (win.document.scrollingElement) win.document.scrollingElement.scrollTop = 0;
     }
 
-    function markFlatResourceDialogs(doc) {
-        if (!doc) return;
-        try {
-            var dialogs = doc.querySelectorAll('[data-slot="dialog-content"]');
-            dialogs.forEach(function(el) {
-                var rect = el.getBoundingClientRect();
-                var cls = String(el.className || '');
-                /* 仅铺平全屏资源工作区面板，保留小型确认/编辑/新增弹窗的自然居中体验 */
-                if (cls.indexOf('max-w-[1500px]') !== -1 || cls.indexOf('h-[') !== -1 || rect.width > 920) {
-                    el.classList.add('daed-opnsense-flat-panel');
+    consoleFrame.addEventListener('load', function() {
+        var win = appWindow();
+        connected = !!win;
+        if (contentObserver) contentObserver.disconnect();
+        if (portalObserver) portalObserver.disconnect();
+        consoleFrame.style.removeProperty('--daed-content');
+        if (!win) return;
+        // The standalone UI remains untouched. Let the app's original shortcut
+        // flow beside its toolbar and wrap naturally if the controls need room.
+        var style = win.document.createElement('style');
+        style.id = 'daed-host-navigation';
+        style.textContent = `
+            .daed-shell > [data-slot="sidebar-wrapper"] > [data-slot="sidebar"],
+            .daed-shell [data-slot="sidebar-inset"] > .shell-mobile-nav,
+            .daed-shell .console-header [data-slot="sidebar-trigger"],
+            .daed-shell .console-header > div > div:has(> [data-slot="sidebar-trigger"]),
+            #workspace-main > .mx-auto > .workspace-heading > div > h1,
+            #workspace-main > .mx-auto > .workspace-heading > div:has(> h1:only-child) {
+                display: none !important;
+            }
+            #root > .h-dvh:has(.daed-shell), body:has(.daed-shell) { height: auto; }
+            .daed-shell, .daed-shell > [data-slot="sidebar-wrapper"] { min-height: 0; }
+            .daed-shell [data-slot="sidebar-inset"] { display: flow-root; min-width: 0; min-height: 0; }
+            .daed-shell .console-header {
+                position: static;
+                float: right;
+                max-width: 100%;
+                margin-bottom: 12px;
+                border: 0;
+                background: transparent;
+            }
+            .daed-shell .console-header > .mx-auto, #workspace-main > .mx-auto {
+                max-width: none;
+                padding: 0;
+            }
+            .daed-shell .console-header > .mx-auto { min-height: 40px; }
+            #workspace-main > .mx-auto > .workspace-heading {
+                width: max-content;
+                max-width: 100%;
+                min-height: 40px;
+                align-items: center;
+                margin: 0 0 12px;
+                padding-right: 8px;
+                justify-content: flex-start;
+            }
+            #workspace-main .workspace-heading > div > p { margin: 0; }
+            #workspace-main .workspace-heading > .console-shortcut { min-height: 36px; padding-block: 6px; }
+            #workspace-main .workspace-heading + * { clear: both; }
+            /* Fill the native work area without imposing its height on a row.
+               Unlike the live log, the sortable lists do not need a viewport. */
+            #workspace-main {
+                --daed-panel-height: max(0px, var(--daed-page, 0px) - var(--daed-lead, 52px));
+            }
+            #workspace-main #log {
+                height: var(--daed-panel-height);
+                min-height: 23rem;
+            }
+            #workspace-main .workspace-panel > .resource-section {
+                width: 100%;
+                min-width: 0;
+                min-height: var(--daed-panel-height);
+                padding: clamp(10px, 1.3vw, 16px);
+                gap: 14px;
+            }
+            #workspace-main .resource-section > div:first-child {
+                align-items: center;
+                padding-bottom: 14px;
+            }
+            #workspace-main .resource-section > div + div > .overflow-y-auto {
+                max-height: none;
+                overflow: visible;
+                padding-right: 0;
+            }
+            #workspace-main .resource-section :is(h4, h5) {
+                white-space: normal;
+                overflow-wrap: anywhere;
+            }
+            /* Keep the draggable list vertical. Inside a group its two resource
+               pickers can share a row. Leave long names room above the actions. */
+            @media (min-width: 840px) {
+                #workspace-main .resource-section [data-slot="card"] > div:has(h5) + div > .flex {
+                    display: grid;
+                    grid-template-columns: repeat(2, minmax(0, 1fr));
                 }
-            });
-        } catch (e) {}
-    }
-
-    function bindIframeBridge(frame) {
-        try {
-            var win = frame.contentWindow;
-            var doc = frame.contentDocument || (win && win.document);
-            if (!win || !doc || win.location.pathname.indexOf('/daed-ui') === -1) return;
-            injectOpnsenseSkin(doc);
-            markFlatResourceDialogs(doc);
-
-            if (!doc.__daedBridgeBound) {
-                doc.__daedBridgeBound = true;
-                /* 1. 事件驱动同步 Hash 导航，取代高频轮询 */
-                win.addEventListener('hashchange', function() {
-                    var st = readHashPanel(win);
-                    if (!st.isSetup && DAED_PANELS.indexOf(st.panel) !== -1 && st.panel !== activeTab) {
-                        syncTabHighlight(st.panel);
-                    }
-                    markFlatResourceDialogs(doc);
-                });
-                /* 2. MutationObserver 实时感知动态挂载的资源弹窗并铺平 */
-                var mo = new MutationObserver(function() {
-                    if (!doc.getElementById('opnsense-daed-skin')) injectOpnsenseSkin(doc);
-                    markFlatResourceDialogs(doc);
-                });
-                if (doc.body) mo.observe(doc.body, { childList: true, subtree: true });
-                /* 3. 感知 DaedNext 内部开关点击，600ms/1800ms 内实时同步 OPNsense 顶栏胶囊状态 */
-                doc.addEventListener('click', function(ev) {
-                    var t = ev.target;
-                    if (t && t.closest && t.closest('button[role="switch"], [data-slot="switch"]')) {
-                        setTimeout(refreshTelemetry, 600);
-                        setTimeout(refreshTelemetry, 1800);
-                    }
-                }, true);
             }
-            /* 预留 postMessage 嵌入式契约，供后续上游 ?embed=opnsense 零 Hack 对接 */
-            win.postMessage({ type: 'opnsense-daed-host', theme: isOpnsenseDark() ? 'dark' : 'light', activeTab: activeTab }, window.location.origin);
-        } catch (e) {}
-    }
+            @media (max-width: 520px) {
+                #workspace-main .resource-section [data-slot="card"] .flex:has(> div > h5) {
+                    flex-wrap: wrap;
+                }
+                #workspace-main .resource-section [data-slot="card"] div:has(> h5) {
+                    flex-basis: 100%;
+                }
+                #workspace-main .resource-section .rounded-full.overflow-x-auto {
+                    max-width: 100%;
+                    flex-wrap: wrap;
+                    overflow: visible;
+                    align-self: flex-end;
+                    margin-inline-start: auto;
+                }
+                #workspace-main .resource-section .group.relative > .pl-12 {
+                    padding-inline: 10px;
+                }
+                #workspace-main .resource-section .group.relative > .pl-12 > div:first-child > div:first-child {
+                    padding-inline-start: 34px;
+                }
+                #workspace-main #log { min-height: 27rem; }
+                #workspace-main #log .grid:has(> .space-y-2 + .grid) {
+                    grid-template-columns: repeat(2, minmax(0, 1fr)) 36px;
+                    align-items: end;
+                }
+                #workspace-main #log .grid:has(> .min-w-0 input) { display: contents; }
+                #workspace-main #log .grid:has(> .min-w-0 input) > :first-child { grid-column: 2 / -1; }
+                #workspace-main #log .grid:has(> .min-w-0 input) > .min-w-0 { grid-column: 1 / 3; }
+                #workspace-main #log .grid:has(> .min-w-0 input) + .flex { grid-column: 1 / -1; }
+                #workspace-main .resource-section .rounded-full.overflow-x-auto :is(button, .cursor-grab) {
+                    min-width: 34px;
+                    min-height: 34px;
+                }
+                #workspace-main .resource-section .rounded-full.overflow-x-auto svg {
+                    width: 15px;
+                    height: 15px;
+                }
+            }
+            /* Hover is not available on a large touch screen. */
+            @media (hover: none), (pointer: coarse) {
+                #workspace-main .resource-section .group .transition-opacity:has(.lucide-pencil) {
+                    opacity: 1;
+                }
+            }
 
-    var userScrolledOuter = false;
-    var pageBootAt = Date.now();
-    window.addEventListener('wheel', function() { userScrolledOuter = true; }, { passive: true });
-    window.addEventListener('touchmove', function() { userScrolledOuter = true; }, { passive: true });
-    function pinOuterTopDuringBoot() {
-        if (!userScrolledOuter && (Date.now() - pageBootAt) < 3500) {
-            try {
-                window.scrollTo(0, 0);
-                var mainWrap = document.querySelector('.page-content-main, main, #main');
-                if (mainWrap && mainWrap.scrollTop) mainWrap.scrollTop = 0;
-            } catch (e) {}
+            /* A notification must not intercept the profile, power and import
+               controls or the actions in the first row on a phone. */
+            body [data-sonner-toaster][data-y-position="top"] {
+                top: max(54px, var(--daed-above, 0px) + 12px);
+                left: 50%;
+                right: auto;
+                transform: translateX(-50%);
+                max-width: calc(100% - 24px);
+                z-index: 45;
+            }
+            body [data-sonner-toaster] [data-sonner-toast] { max-width: 100%; }
+            @media (max-width: 760px) {
+                body [data-sonner-toaster][data-y-position="top"] {
+                    top: max(var(--daed-above, 0px) + 8px, 100% - var(--daed-below, 0px) - var(--front-toast-height, 72px) - 16px);
+                }
+            }
+            #workspace-main .summary-panel { height: auto; min-height: 0; max-height: none; }
+            #workspace-main .summary-panel .overflow-y-auto {
+                max-height: none;
+                overflow-y: visible;
+                overscroll-behavior-y: auto;
+            }
+            /* Dashboard rows share a height. Keep the interface names on the
+               same baseline regardless of address count or a long IPv6 prefix. */
+            #workspace-main .summary-panel .grid.content-start.grid-cols-2 {
+                align-items: stretch;
+                container: summary-tiles / inline-size;
+            }
+            #workspace-main .summary-panel .grid.content-start > div:has(> div > strong) {
+                display: grid;
+                grid-row: span 2;
+                grid-template-rows: subgrid;
+                grid-template-columns: minmax(0, 1fr);
+                gap: 6px;
+            }
+            #workspace-main .summary-panel .grid.content-start > div > .flex:has(> .truncate) {
+                align-items: center;
+            }
+            #workspace-main .summary-panel .grid.content-start > div > div:has(+ .daed-lan) {
+                display: none;
+            }
+            #workspace-main .summary-panel .grid.content-start :is(strong, strong + span, div:has(> span.text-xs)) {
+                white-space: pre-line;
+                overflow-wrap: anywhere;
+                word-break: normal;
+                line-height: 1.3;
+            }
+            #workspace-main .summary-panel .grid.content-start strong + span { padding: 0; }
+            /* Reserve icon space only for the Geo resource heading, leaving
+               the entire width of its tile for dates and large rule counts. */
+            #workspace-main .summary-panel .grid.content-start > .relative:has(> .absolute) {
+                padding-inline-end: 12px;
+            }
+            #workspace-main .summary-panel .grid.content-start .absolute + div {
+                padding-inline-end: 46px;
+            }
+            .daed-geo-role {
+                font-size:12px; line-height:1.45; margin-top:auto;
+                padding-top:6px; border-top:1px solid var(--border); overflow-wrap:anywhere;
+            }
+            .daed-geo-help { margin:0; font-size:13px; line-height:1.55; text-align:start; }
+            #workspace-main .daed-geo-route {
+                grid-column:1/-1; display:flex; align-items:center; justify-content:space-between;
+                gap:5px 10px; flex-wrap:wrap; text-align:start; padding:11px 13px;
+                font-size:13px; line-height:1.45; font-weight:500; cursor:pointer; min-height:44px;
+            }
+            #workspace-main .daed-geo-route:hover { border-color:var(--primary); }
+            #workspace-main .daed-geo-route:focus-visible { outline:2px solid currentColor; outline-offset:1px; }
+            #workspace-main .daed-geo-route > :last-child { white-space:nowrap; }
+            @container summary-tiles (max-width: 310px) {
+                #workspace-main .summary-panel .grid.content-start .relative > div.text-xs > .grid {
+                    grid-template-columns: minmax(0, 1fr);
+                    gap: 1px;
+                }
+                #workspace-main .summary-panel .grid.content-start .relative strong { text-align: start; }
+
+                #workspace-main .summary-panel .grid.content-start div:has(> [data-slot="badge"]) {
+                    flex-wrap: wrap;
+                    row-gap: 4px;
+                }
+            }
+
+            /* Radix measures space to the frame edge. Preserve its transform,
+               shifting only menus that would cross a fixed host bar. */
+            body > [data-radix-popper-content-wrapper]:has(> [data-side="bottom"]) {
+                translate: 0 min(0px, var(--radix-popper-available-height) - var(--daed-below, 0px) - 100%);
+            }
+            body > [data-radix-popper-content-wrapper]:has(> [data-side="top"]) {
+                translate: 0 max(0px, 100% + var(--daed-above, 0px) - var(--radix-popper-available-height));
+            }
+            body > [data-radix-popper-content-wrapper] > :is([role="listbox"], [role="menu"]) {
+                max-height: min(var(--radix-popper-available-height), var(--daed-view, 100dvh) - 1rem);
+            }
+            body > [data-radix-popper-content-wrapper] > [data-slot="popover-content"] {
+                max-height: min(var(--radix-popper-available-height), var(--daed-view, 100dvh) - 1rem);
+                overflow-y: auto;
+            }
+            [data-sonner-toaster][data-y-position="top"] { translate: 0 var(--daed-above, 0px); }
+            body > [data-slot="dialog-content"], body > [data-slot="alert-dialog-content"] {
+                top: var(--daed-center, 50%);
+                max-height: calc(var(--daed-view, 100dvh) - 1rem);
+            }
+            @media (min-width: 640px) {
+                body > [data-slot="dialog-content"], body > [data-slot="alert-dialog-content"] {
+                    max-height: calc(var(--daed-view, 100dvh) - 2rem);
+                }
+            }
+            /* The four tabbed editors take the visible panel. Small prompts,
+               QR codes and resource choices retain their own dimensions. */
+            body > [data-slot="dialog-content"]:has([data-slot="tabs"]) {
+                width: 100%;
+                max-width: none;
+                height: var(--daed-view, 100dvh);
+                max-height: var(--daed-view, 100dvh);
+                border-radius: 12px;
+                overflow: hidden;
+            }
+            body > [data-slot="dialog-content"]:has([data-slot="tabs"]) :is(
+                [data-slot="dialog-header"], [data-slot="dialog-footer"], [data-slot="dialog-body"]
+            ) {
+                padding: 12px clamp(12px, 1.55vw, 24px);
+            }
+            body > [data-slot="dialog-content"] [data-slot="dialog-title"] {
+                line-height: 1.35;
+                padding-inline-end: 24px;
+                overflow-wrap: anywhere;
+            }
+            body > [data-slot="dialog-content"] [data-slot="dialog-body"] {
+                min-width: 0;
+                overscroll-behavior: contain;
+            }
+            body > [data-slot="dialog-content"]:has([data-slot="tabs"]) [data-slot="dialog-footer"] {
+                flex-direction: row;
+                align-items: center;
+                justify-content: flex-end;
+                flex-wrap: wrap;
+            }
+            /* A canvas has a fixed intrinsic size. Let the QR grid shrink and
+               keep its copy action inside the dialog for long links. */
+            body > [data-slot="dialog-content"].grid {
+                grid-template-columns: minmax(0, 1fr);
+                overflow-y: auto;
+                overscroll-behavior: contain;
+            }
+            body > [data-slot="dialog-content"].grid:has(canvas) {
+                padding: clamp(14px, 3vw, 24px);
+                overflow-wrap: anywhere;
+            }
+            body > [data-slot="dialog-content"].grid > div:has(> canvas) {
+                padding-block: 0;
+                min-width: 0;
+            }
+            body > [data-slot="dialog-content"].grid canvas {
+                max-width: 100%;
+                height: auto !important;
+                aspect-ratio: 1;
+                background: white;
+                padding: 12px;
+                border-radius: 8px;
+                image-rendering: pixelated;
+            }
+            /* The route form places its own actions under its mode tabs.
+               Only the selected tab should scroll, leaving those actions reachable. */
+            body > [data-slot="dialog-content"] [data-slot="dialog-body"]:has(> [data-slot="tabs"] + form) {
+                gap: 12px;
+            }
+            [data-slot="dialog-body"] > [data-slot="tabs"]:has(+ form) { min-height: 144px; }
+            [data-slot="dialog-body"] > [data-slot="tabs"]:has(+ form) > [data-slot="tabs-list"] {
+                flex-shrink: 0;
+            }
+            [data-slot="dialog-body"] > [data-slot="tabs"]:has(+ form) .relative[class*="min-h-"][class*="200px"] {
+                min-height: 100px;
+            }
+            /* Let both source editors consume the remaining space. The config
+               textarea otherwise grows with its text, even under a sticky footer. */
+            [data-slot="dialog-body"] > .space-y-4:has(> [data-slot="tabs"] textarea.font-mono) {
+                min-height: 100%;
+                display: flex;
+                flex-direction: column;
+            }
+            [data-slot="dialog-body"] > .space-y-4 > [data-slot="tabs"]:has(textarea.font-mono),
+            [data-slot="tabs-content"][data-state="active"]:has(textarea.font-mono),
+            [data-slot="tabs-content"] > .space-y-2:has(> textarea.font-mono) {
+                flex: 1 0 auto;
+                display: flex;
+                flex-direction: column;
+            }
+            [data-slot="tabs-content"] > .space-y-2 > textarea.font-mono {
+                field-sizing: fixed;
+                flex: 1 0 144px;
+                min-height: 144px;
+            }
+            [data-slot="dialog-body"] > .space-y-6:has([data-slot="tabs"]) {
+                min-height: 100%;
+                display: flex;
+                flex-direction: column;
+                gap: 12px;
+            }
+            [data-slot="dialog-body"] > .space-y-6:has([data-slot="tabs"]) > * { margin-block: 0; }
+            [data-slot="dialog-body"] > .space-y-6 > [data-slot="tabs"] { flex: 1 0 auto; }
+            [data-slot="tabs-content"] > .relative[class*="400px"] {
+                height: auto;
+                min-height: 164px;
+                flex: 1 0 164px;
+            }
+            [data-slot="tabs-content"] > .relative[class*="400px"] > section {
+                block-size: 100% !important; /* Override the embedded editor's inline 400px. */
+            }
+            /* Never turn a sortable list into a grid. Only independent fields
+               inside the editors share columns, in the original keyboard order. */
+            @media (min-width: 880px) {
+                [data-slot="tabs-content"] [data-slot="accordion-content"] > div > .space-y-4,
+                [data-slot="tabs"]:has(> .overflow-x-auto) > [data-slot="tabs-content"][data-state="active"] {
+                    display: grid;
+                    grid-template-columns: repeat(2, minmax(0, 1fr));
+                    align-items: start;
+                    gap: 16px 24px;
+                }
+                [data-slot="tabs-content"] [data-slot="accordion-content"] > div > .space-y-4 > *,
+                [data-slot="tabs"]:has(> .overflow-x-auto) > [data-slot="tabs-content"] > * {
+                    margin-block: 0;
+                    min-width: 0;
+                    overflow-wrap: anywhere;
+                }
+                [data-slot="tabs-content"] [data-slot="accordion-content"] > div > .space-y-4 > div:has([role="radiogroup"]) {
+                    grid-column: 1 / -1;
+                }
+            }
+            @media (min-width: 1500px) {
+                [data-slot="tabs"]:has(> .overflow-x-auto) > [data-slot="tabs-content"][data-state="active"] {
+                    grid-template-columns: repeat(3, minmax(0, 1fr));
+                }
+            }
+            /* Expose every protocol, including the active one on first open. */
+            [data-slot="tabs"] > .overflow-x-auto:has(> [data-slot="tabs-list"]) {
+                margin-inline: 0;
+                padding-inline: 0;
+                overflow: visible;
+            }
+            [data-slot="tabs"] > .overflow-x-auto > [data-slot="tabs-list"] {
+                display: flex;
+                width: 100%;
+                height: auto;
+                flex-wrap: wrap;
+                gap: 3px;
+            }
+            [data-slot="tabs"] > .overflow-x-auto [data-slot="tabs-trigger"] {
+                width: auto;
+                height: auto;
+                min-height: 30px;
+                flex: 1 0 auto;
+            }
+            /* Bulk link imports are wide, but their height follows the rows. */
+            body > [data-slot="dialog-content"]:has(form .lucide-minus):not(:has([data-slot="tabs"])) {
+                width: 100%;
+                max-width: none;
+            }
+            [data-slot="dialog-body"] form .flex:has(> .w-24) > .w-24 {
+                width: clamp(7rem, 24%, 28rem);
+            }
+            [data-slot="dialog-body"] form .justify-between:has(.lucide-plus),
+            [data-slot="tabs-content"] .justify-between:has(.lucide-plus) {
+                flex-wrap: wrap;
+                gap: 8px;
+            }
+            [data-slot="tabs-content"] .justify-between > .flex:has(.lucide-plus) { flex-wrap: wrap; }
+            @media (max-width: 560px) {
+                /* DNS has two inputs, a decorative arrow and one delete action.
+                   A full row per input keeps targets legible while typing. */
+                [data-slot="tabs-content"] .flex:has(> [class~="w-1/3"]) {
+                    display: grid;
+                    grid-template-columns: minmax(0, 1fr) auto;
+                    gap: 6px;
+                }
+                [data-slot="tabs-content"] .flex:has(> [class~="w-1/3"]) > div {
+                    grid-column: 1;
+                    width: auto;
+                    min-width: 0;
+                }
+                [data-slot="tabs-content"] .flex:has(> [class~="w-1/3"]) > .w-8 { display: none; }
+                [data-slot="tabs-content"] .flex:has(> [class~="w-1/3"]) > button:has(svg) {
+                    grid-column: 2;
+                    grid-row: 1 / span 2;
+                    align-self: center;
+                }
+                [data-slot="dialog-body"] form .flex:has(> .w-24) {
+                    display: grid;
+                    grid-template-columns: minmax(0, 1fr) auto;
+                    align-items: end;
+                }
+                [data-slot="dialog-body"] form .flex:has(> .w-24) > :first-child { grid-column: 1 / -1; }
+                [data-slot="dialog-body"] form .flex:has(> .w-24) > .w-24 { width: auto; }
+                [data-slot="dialog-body"] form .justify-between:has(.lucide-plus) > :last-child {
+                    margin-inline-start: auto;
+                }
+                [data-slot="dialog-body"] [data-slot="tabs-trigger"] {
+                    height: auto;
+                    padding-inline: 5px;
+                    font-size: 13px;
+                    white-space: normal;
+                }
+                [data-slot="dialog-body"] [data-slot="tabs-list"] { height: auto; min-height: 36px; }
+            }
+
+            /* Leave a useful scrolling body between the title and actions on
+               short landscape screens. Keep all controls at their native size. */
+            html[data-daed-tight] body > [data-slot="dialog-content"]:has([data-slot="dialog-body"]) {
+                max-height: var(--daed-view);
+            }
+            html[data-daed-tight] [data-slot="dialog-content"] > :is(
+                [data-slot="dialog-header"], [data-slot="dialog-footer"], [data-slot="dialog-body"]
+            ) {
+                padding-block: 8px;
+            }
+            html[data-daed-tight] [data-slot="dialog-content"] > [data-slot="dialog-header"] {
+                min-height: 42px;
+            }
+            html[data-daed-tight] [data-slot="dialog-body"] > [data-slot="tabs"]:has(+ form) {
+                flex: 1 0 174px;
+            }
+        `;
+        if (!isOpnsenseDark()) {
+            style.textContent += `
+                html:not(.dark) body:has(.daed-shell),
+                html:not(.dark) .daed-shell { background: transparent; }
+            `;
         }
-    }
+        win.document.head.appendChild(style);
+        // In landscape only the title may fit below the native tabs. Reclaim
+        // space on opening a portal, never during boot or while entering text.
+        portalObserver = new win.MutationObserver(function(records) {
+            if (!consoleFrame.offsetWidth || !records.some(function(r) {
+                return Array.from(r.addedNodes).some(function(node) {
+                    return node.nodeType === 1 && node.matches(
+                        '[role="dialog"], [role="alertdialog"], [data-radix-popper-content-wrapper]');
+                });
+            })) return;
+            win.document.querySelectorAll('body > [role="dialog"][data-state="open"]').forEach(explainGeoSource);
+            var rect = consoleFrame.getBoundingClientRect();
+            var head = fixedEdge(pageHead, 'bottom', 0);
+            var end = fixedEdge(pageFoot, 'top', window.innerHeight);
+            if (rect.top > head && end - rect.top < 360) {
+                window.scrollBy({top: rect.top - head, behavior: 'instant'});
+            }
+            queueViewport();
+        });
+        portalObserver.observe(win.document.body, {childList:true});
+        if (win.ResizeObserver) {
+            contentObserver = new win.ResizeObserver(function(entries) {
+                if (!consoleFrame.offsetWidth) return;
 
-    /* 监听 iframe 内部加载与面板变化，保持皮肤持续注入与顶栏 Tab 双向同步 */
-    document.getElementById('daed-console-frame').addEventListener('load', function() {
-        var frame = this;
-        bindIframeBridge(frame);
-        pinOuterTopDuringBoot();
-        setTimeout(function() { bindIframeBridge(frame); pinOuterTopDuringBoot(); }, 250);
-        setTimeout(function() { bindIframeBridge(frame); pinOuterTopDuringBoot(); }, 800);
-        setTimeout(function() { bindIframeBridge(frame); pinOuterTopDuringBoot(); }, 1500);
+                var height = Math.ceil(entries[0].contentRect.height);
+                consoleFrame.style.setProperty('--daed-content', height + 'px');
+                queueViewport();
+            });
+            contentObserver.observe(win.document.body);
+        }
+        sizeConsole();
+        win.addEventListener('hashchange', syncPanel);
+        win.addEventListener('popstate', syncPanel);
+        // React Router uses pushState for its own shortcuts. Older browsers do
+        // not fire hashchange for pushState; observe only navigation attributes.
+        if (win.navigation && win.navigation.addEventListener) {
+            win.navigation.addEventListener('currententrychange', syncPanel);
+        } else {
+            new win.MutationObserver(syncPanel).observe(win.document.body, {
+                attributes:true, subtree:true, attributeFilter:['aria-current']
+            });
+        }
+        var wanted = pendingPanel;
+        pendingPanel = null;
+        if (wanted && appKeys.includes(selectedTab)) activateTab(wanted);
+        else syncPanel();
     });
 
-    /* 仅保留 2500ms 低频兜底，处理 React Router replaceState 不触发 hashchange 的边界 */
-    setInterval(function() {
-        if (DAED_PANELS.indexOf(activeTab) === -1) return;
-        var frame = document.getElementById('daed-console-frame');
-        try {
-            var win = frame.contentWindow;
-            var doc = frame.contentDocument || (win && win.document);
-            if (!win || !doc || win.location.pathname.indexOf('/daed-ui') === -1) return;
-            if (!doc.__daedBridgeBound) bindIframeBridge(frame);
-            var st = readHashPanel(win);
-            if (st.isSetup) return;
-            if (DAED_PANELS.indexOf(st.panel) !== -1 && st.panel !== activeTab) {
-                syncTabHighlight(st.panel);
-            }
-        } catch (e) {}
-    }, 2500);
+    function layoutConsole() {
+        revealActiveTab();
+        sizeConsole();
+    }
+    if (window.ResizeObserver) {
+        new ResizeObserver(layoutConsole).observe(document.querySelector('#daed-root .daed-tabbar-wrap'));
+    }
+    if (document.fonts) document.fonts.ready.then(revealActiveTab);
+    window.addEventListener('resize', layoutConsole);
+    window.addEventListener('scroll', queueViewport, {passive:true});
+    if (window.visualViewport) {
+        window.visualViewport.addEventListener('resize', queueViewport);
+        window.visualViewport.addEventListener('scroll', queueViewport);
+    }
 
     function asPlainText(v) {
         if (v === null || v === undefined) return '';
@@ -846,17 +1849,698 @@
         });
     }
 
-    function loadSettings() {
+    var ds = function(id) { return document.getElementById(id); };
+    var scopeLabels = {observe:'仅观察', selected:'指定设备', lan:'全部 LAN'};
+    var scopeMode = 'observe', scopeBaseline = null, scopeTicket = '', scopeBusy = false;
+    var scopeTimer = null, scopeTick = null, scopeEpoch = 0, planValid = false, settingsReady = false;
+    var lastTelemetry = null, generalDirty = false, serviceBusy = false;
+    var scopeButtons = Array.from(document.querySelectorAll('#ds-panel [data-scope]'));
+
+    function normalizedList(v) {
+        return String(v || '').trim().split(/[,;\s]+/).filter(Boolean).join(',');
+    }
+    function currentScope() {
+        return {scope_mode:scopeMode,include_sources:scopeMode === 'selected' ? normalizedList(ds('f-include-sources').value) : 'none',
+            exclude_sources:normalizedList(ds('f-exclude-sources').value)};
+    }
+    function scopeDirty() {
+        return scopeBaseline && JSON.stringify(currentScope()) !== scopeBaseline;
+    }
+    function scopeMessage(text,style) {
+        ds('ds-message').textContent=text;
+        ds('ds-message').className=style || '';
+    }
+    var routeBusy = false;
+    function routeNumber(value) {
+        return Number.isSafeInteger(value) && value>=0 ? value.toLocaleString('zh-CN') : '—';
+    }
+    function routeTime(value) {
+        return value>0 ? new Date(value*1000).toLocaleString('zh-CN',{hour12:false}) : '—';
+    }
+    function routeOptions() {
+        var mode=ds('f-bypass-mode').value;
+        ds('dr-options').hidden=!['alias_cn','hybrid_cn'].includes(mode);
+        ds('dr-help').textContent=({
+            geoip_cn:'使用内置 GeoIP，私网和大陆地址沿用系统策略。',
+            alias_cn:'防火墙和 DAED 统一用 ChinaRoute 判断国内 IPv4。GeoSite 负责域名，GeoIP 保留私网、Telegram 和 IPv6 等规则。',
+            hybrid_cn:'合并内置直连表与 ChinaRoute 的 IPv4 地址。新增旁路由防火墙后续规则处理。',
+            private_only:'保留私网、本机和自定义直连，其他受管连接交给 DAED。'
+        })[mode] || '';
+        ds('dr-options-preview').textContent='';
+    }
+    function routeControls(locked) {
+        var r=(lastTelemetry||{}).chinaroute||{};
+        var writable=!locked && !generalDirty && !scopeDirty() && r.enabled &&
+            lastTelemetry.status==='running' && (lastTelemetry.pf||{}).direct_table==='daed_route4';
+        ds('dr-sync').disabled=!writable;
+        ds('dr-rollback').disabled=!writable || !r.rollback;
+        ds('dr-compare').disabled=locked;
+        ds('da-button').disabled=locked;
+        ds('dr-options-check').disabled=locked;
+        ds('dr-yes').disabled=!writable || !r.rollback;
+        if (!r.rollback || !r.enabled) ds('dr-confirm').hidden=true;
+    }
+    function renderRoute(d) {
+        var r=d.chinaroute||{}, pf=d.pf||{};
+        var shown=ds('da-results').dataset.revision;
+        if(shown && r.revision!==shown)hideAudit();
+        var on=!!r.enabled, running=d.status==='running', active=running && pf.direct_table==='daed_route4';
+        var unified=r.mode==='alias_cn', matched=!!r.revision && r.revision===r.coreRevision;
+        var good=active && pf.direct_table_entries===r.entries && r.entries>0 && (!unified || matched);
+        var tag=ds('dr-label'), problem=r.error||'';
+        if(unified && active && !matched && !problem) problem='DAED 核心尚未确认当前快照，请运行体检。';
+        var stale=r.auto && !r.hold && r.checked && Date.now()/1000-r.checked>840;
+        if (stale && !problem) problem='核对时间已超过 14 分钟，请检查自动同步。';
+        tag.textContent=!d.chinaroute?'状态未知':!on?'未启用':!active?'待接管':r.hold?'已回退 · 自动同步暂停':
+            problem?'更新待核对':!good?'条目待核对':r.auto?'自动同步':'手动同步';
+        tag.className=on && good && !problem && !r.hold?'dr-good':on?'dr-warn':'';
+        ds('dr-stats').hidden=!on;
+        ds('dr-all').textContent=routeNumber(r.ipv4+r.ipv6);
+        ds('dr-ipv4').textContent=routeNumber(r.ipv4);
+        ds('dr-compact').textContent=routeNumber(r.prefixes);
+        ds('dr-active').textContent=active?routeNumber(pf.direct_table_entries):'—';
+        ds('dr-verified').textContent=good?'含本机及自定义直连':active?'条数待核对':'尚未接管';
+        var times=ds('dr-time');
+        times.textContent='';
+        if(on){
+            [unified?'国内 IPv4 统一来源':'混合模式',unified && matched && active?'核心已确认 '+r.revision:'',
+                '上次核对 '+routeTime(r.checked),
+                '快照更新 '+routeTime(r.updated)].filter(Boolean).forEach(function(line) {
+                var part=document.createElement('span');part.textContent=line;times.appendChild(part);
+            });
+        }else times.textContent='可只读预览 ChinaRoute。选择联动模式并保存后，插件仅更新自己的 IPv4 表。';
+        ds('dr-error').textContent=problem;
+        ds('dr-error').hidden=!problem;
+        ds('dr-sync').textContent=r.hold && r.auto?'恢复自动同步':'立即同步';
+        ds('dr-rollback').textContent=unified || r.previous?'恢复上一版':'恢复基础表';
+    }
+    function auditNode(parent, element, cls, label) {
+        var item=document.createElement(element);
+        if(cls)item.className=cls;
+        if(label!==undefined)item.textContent=label;
+        parent.appendChild(item);
+        return item;
+    }
+    function auditCard(id,title,badge,kind,lead) {
+        var box=ds(id);
+        box.textContent='';
+        var cap=auditNode(box,'div','da-cap');
+        auditNode(cap,'span','',title);
+        auditNode(cap,'span','da-badge '+kind,badge);
+        auditNode(box,'div','da-lead',''+lead);
+        return box;
+    }
+    function auditPair(box,name,value,alert) {
+        var row=auditNode(box,'div','da-pair');
+        auditNode(row,'span','',name);
+        auditNode(row,'b',alert?'da-severe':'',value);
+    }
+    function auditEvidence(e) {
+        if(!e || typeof e.equal!=='boolean' || e.space!==4294967296)return '未核对';
+        return e.equal?'缺少 0 · 多出 0':'缺少 '+routeNumber(e.missing)+' · 多出 '+routeNumber(e.extra);
+    }
+    function renderAddressAudit(reply) {
+        var p=reply.preview||{}, proof=p.proofs||{}, src=proof.source, now=proof.current, live=proof.live;
+        var mode=((lastTelemetry||{}).chinaroute||{}).mode, unified=mode==='alias_cn';
+        if(reply.status!=='ok' || !src || src.space!==4294967296) {
+            auditCard('da-ips','IPv4 全地址','未完成','da-bad',reply.reason||'未能取得全量核验结果，请稍后重试。');
+            return;
+        }
+        var failed=!!(p.error || !src.equal || proof.invalidTable || proof.anchor===false ||
+            proof.core===false || (live && !live.equal) || (proof.candidate && !proof.candidate.equal));
+        var current=now && now.equal;
+        var full=current && proof.candidate && proof.candidate.equal && live && live.equal &&
+            proof.anchor===true && (unified?proof.core===true:mode==='hybrid_cn');
+        var box=auditCard('da-ips','IPv4 全地址',failed?'需要核对':now && !current?'来源有变化':full?'覆盖一致':'仅预览',
+            failed?'da-bad':full?'da-ok':'','按 '+routeNumber(src.spans)+' 段比对全部 '+routeNumber(src.space)+' 个地址');
+        auditPair(box,'ChinaRoute 覆盖',routeNumber(src.expected)+' 个地址');
+        auditPair(box,'原表与归并表',auditEvidence(src),!src.equal);
+        auditPair(box,'已用快照相对原表',auditEvidence(now),!!now && !current);
+        if(unified || proof.core!==undefined) {
+            auditPair(box,'DAED 核心版本',proof.core===true?'已确认 '+proof.activeRevision:
+                proof.core===false?'未确认当前快照':'未核对',proof.core===false);
+        }
+        auditPair(box,'PF 候选表',auditEvidence(proof.candidate),proof.candidate && !proof.candidate.equal);
+        auditPair(box,'PF 运行表',proof.invalidTable?'格式异常':auditEvidence(live),proof.invalidTable || (live && !live.equal));
+        if(proof.anchor===false)auditPair(box,'接管规则','运行状态待核对',true);
+        var desc=live?'PF 实际覆盖 '+routeNumber(live.observed)+' 个地址，按基础直连和保留例外单独核对。':
+            '未取得在用旁路表，仅显示已完成的检查。';
+        auditNode(box,'div','dr-note',desc+(p.error||''));
+    }
+    function renderPolicyAudit(report) {
+        var r=report||{}, c=r.counts;
+        if(!c || !Array.isArray(r.issues)) {
+            auditCard('da-policy','路由规则','未完成','da-bad','无法读取唯一选中的路由，请确认已选配置。');
+            return;
+        }
+        var critical=c.conflict+c.impossible, incomplete=r.status!=='ok';
+        var warn=critical || c.duplicate || c.bypass;
+        var badge=incomplete?'部分完成':critical?'发现冲突':warn?'需复核':'未见确定冲突';
+        var box=auditCard('da-policy','路由规则',badge,critical?'da-bad':incomplete||warn?'':'da-ok',
+            '已检查 '+r.checked+' / '+r.rules+' 条'+(r.fallback?'，兜底在第 '+r.fallback+' 行':'，未确认兜底规则'));
+        var counts=auditNode(box,'div','da-counts');
+        auditPair(counts,'被前序规则覆盖',c.conflict,c.conflict);
+        auditPair(counts,'条件互斥',c.impossible,c.impossible);
+        auditPair(counts,'同一动作重复',c.duplicate,c.duplicate);
+        auditPair(counts,'与旁路重叠',c.bypass,c.bypass);
+        auditPair(counts,'优先级提示',c.priority);
+        auditPair(counts,'进程条件',c.process);
+        if(c.base)auditPair(box,'仅涉及基础直连',c.base+' 条规则');
+        if(incomplete)auditPair(box,'未完整核对',r.limited?'达到检查上限':c.skipped?c.skipped+' 项跳过':'请核对兜底',true);
+        var desc='按已选路由的行号和顺序检查 TCP、UDP。';
+        if(r.symbolic)desc+=r.symbolic+' 条含地址库、域名库或正则条件，仅按相同条件推断，不展开全部内容。';
+        desc+=r.pfChecked?'已对照 '+r.pfChecked+' 条显式目标 IP 规则与 PF 旁路。':'未对照具体目标 IP 规则。';
+        auditNode(box,'div','dr-note',desc);
+        if(!r.issues.length)return;
+        var details=auditNode(box,'details');
+        details.open=!!(warn || incomplete);
+        auditNode(details,'summary','','查看行号与原因（'+r.issues.length+'）');
+        var list=auditNode(details,'ul','da-list');
+        var labels={domain:'域名',dip:'目标 IP',sip:'来源 IP',dport:'目标端口',sport:'来源端口',
+            l4proto:'传输协议',pname:'进程',mac:'硬件地址',dscp:'DSCP'};
+        var grouped=[], priorities={};
+        r.issues.forEach(function(item){
+            if(item.kind!=='priority'){grouped.push(item);return;}
+            var key=[item.before,item.axis,item.udp443].join('|');
+            if(!priorities[key]){
+                priorities[key]=Object.assign({},item,{lines:[]});
+                grouped.push(priorities[key]);
+            }
+            priorities[key].lines.push(item.line+(item.line!==item.end?'–'+item.end:''));
+        });
+        grouped.forEach(function(issue){
+            var prev=issue.before||[], ref='第 '+prev.join('、')+(issue.covering>prev.length?' 等 '+issue.covering:'')+' 行';
+            var explain={
+                conflict:['被前序规则覆盖',ref+'已覆盖全部条件，后面的不同动作无法生效。'],
+                impossible:['条件互斥','同一条规则的条件无法同时满足。'],
+                duplicate:['同一动作重复',ref+'已覆盖全部条件，且动作相同。'],
+                bypass:['与旁路重叠','目标范围中有 '+routeNumber(issue.addresses)+' 个 IPv4 地址命中旁路。'+
+                    (issue.added===0?'它们已在基础直连表中。':'请核对接管例外。')],
+                base:['基础直连提示','取反后的范围与 '+routeNumber(issue.addresses)+' 个基础直连地址重叠，ChinaRoute 未新增重叠。'],
+                priority:['优先级提示',issue.udp443?
+                    '若同时命中，'+ref+'会先拦截符合条件的 UDP 443 流量。其他流量仍可继续匹配。':
+                    '与'+ref+'有相同或包含的'+(labels[issue.axis]||'匹配')+'条件。若同时命中，先执行'+ref+'。'],
+                process:['进程条件','透明网关通常无法获得其他设备的进程名，请核对适用范围。'],
+                skipped:['需人工复核','未能可靠判断此写法，已跳过。']
+            }[issue.kind];
+            if(!explain)return;
+            var li=auditNode(list,'li');
+            auditNode(li,'b',issue.kind==='conflict'||issue.kind==='impossible'?'da-severe':'',
+                '第 '+(issue.lines?issue.lines.join('、'):issue.line+(issue.line!==issue.end?'–'+issue.end:''))+' 行 · '+explain[0]);
+            auditNode(li,'span','',explain[1]);
+        });
+        if(r.truncated)auditNode(details,'div','dr-note','另有 '+r.truncated+' 项未展开。');
+    }
+    function renderEgress(data) {
+        var box=ds('da-egress');
+        box.textContent='';
+        box.hidden=!data || data.status==='off';
+        if(box.hidden)return;
+        var rows=Array.isArray(data.rows)?data.rows:[];
+        var on=data.status==='active' && rows.length;
+        var status={unavailable:'未能核实',expired:'已过期',changed:'配置已变更',unmeasured:'等待首次测量',
+            idle:'未发现混用',failed:'测速未完成'}[data.status]||'待核实';
+        var label={direct:'直连',ai:'AI 组',proxy:'代理组',group:'其他代理组'};
+        var description=data.dynamic?'自动识别受管 DNS 返回的双出口域名。只在两条路径都符合规则时比较速度。':
+            on?'按当前 GeoSite 和 ChinaRoute 规则选择新连接出口。':
+            data.status==='idle'?'本次检查未发现同时使用两条路径的站点。':
+            '当前没有可确认的测速结果。请检查 DNS 接管、ChinaRoute 同步和分组绑定。';
+        auditCard('da-egress','按访问速度选路',on?rows.length+' 个域名已选路':status,
+            on?'da-ok':data.status==='failed'?'da-bad':'',description);
+        if(data.dynamic) {
+            var totals=auditNode(box,'div','da-counts eg-counts');
+            auditPair(totals,'GeoSite 候选',routeNumber(data.seeds)+' 个');
+            auditPair(totals,'近 30 分钟跨区域应答',routeNumber(data.detected)+' 个域名');
+            auditPair(totals,'保留原规则',routeNumber((data.protected||0)+(data.unbound||0))+' 个');
+            auditPair(totals,'等待测速',routeNumber(data.pending)+' 个');
+            auditNode(box,'div','dr-note','累计检查 '+routeNumber(data.observed)+' 次 A 应答。动态域名以编号显示，同一地址上的不同站点分别判断。');
+        }
+        var reasons={initial:'首次测量',stable:'保持当前出口',pending:'等待下一轮确认',faster:'连续两轮更快',
+            failover:'原出口不可用或不稳定',holding:'本轮未完成，沿用上次结果'};
+        var list=box;
+        if(on)rows.forEach(function(r,i) {
+            if(i===5) {
+                list=auditNode(box,'details','eg-overflow');
+                auditNode(list,'summary','','其余 '+(rows.length-i)+' 个域名');
+            }
+            var item=auditNode(list,'div','eg-row');
+            var name=auditNode(item,'div','eg-name');
+            auditNode(name,'strong','',r.origin==='dns'?'动态域名 '+r.name:r.name);
+            if(data.dynamic)auditNode(name,'span','dr-note',r.fallback?'默认路由与直连':r.origin==='dns'?'DNS 发现 · 分组规则':'GeoSite 交集');
+            auditNode(name,'span','dr-note',r.addresses+' 个地址中优选 '+r.selected+' 个');
+            ['direct',r.group||'ai'].forEach(function(m){
+                var sample=(r.metrics||{})[m]||{};
+                var stat=auditNode(item,'div','eg-side'+(r.mode===m?' eg-chosen':''));
+                var header=auditNode(stat,'div','eg-label');
+                auditNode(header,'span','',label[m]);
+                if(r.mode===m)auditNode(header,'strong','','当前出口');
+                var hasCost=typeof sample.score==='number' && sample.score!==sample.median;
+                auditNode(stat,'b','',typeof sample.score==='number'?sample.score+' ms':'未达标');
+                if(hasCost || (sample.score==null && typeof sample.median==='number'))
+                    auditNode(stat,'span','dr-note','首字节 '+sample.median+' ms'+(hasCost?'，已计入失败成本':''));
+                else if(sample.score!=null)auditNode(stat,'span','dr-note','首字节中位数');
+                auditNode(stat,'span','dr-note',(sample.ok||0)+' / '+(sample.rounds||data.rounds)+' 次成功');
+            });
+            var note=auditNode(item,'div','eg-note');
+            auditNode(note,'b','',reasons[r.reason]||'已核实');
+            auditNode(note,'span','dr-note',routeTime(r.measured));
+            if(r.expires)auditNode(note,'span','dr-note','有效至 '+routeTime(r.expires));
+            if(r.captured)auditNode(note,'span','dr-note',r.captured+' 个旧地址由核心识别域名');
+        });
+        if(data.protected)auditNode(box,'div','dr-note',data.protected+' 个域名按原策略处理，包括手动规则、受保护地址或未确认的路径。');
+        if(data.unbound)auditNode(box,'div','dr-note',data.unbound+' 个域名无法确认唯一的代理节点，沿用原分组。');
+        if(data.dropped || data.busy || data.limited)auditNode(box,'div','dr-note',
+            '队列已淘汰 '+(data.dropped||0)+' 个候选，忙时跳过 '+(data.busy||0)+' 次记录，'+(data.limited||0)+' 个暂未纳入。');
+        if(data.failures)auditNode(box,'div','dr-note','有 '+data.failures+' 个候选站点未取得完整结果。');
+        if(on) {
+            var more=auditNode(box,'details');
+            auditNode(more,'summary','','如何选择出口');
+            auditNode(more,'div','dr-note','以 HTTPS 首个响应的中位耗时为准。每条路径至少八成请求成功，'+
+                '且有重复测通的地址才参与比较。每失败一次，按 5 秒重试成本分摊到本轮。');
+            rows.slice(0,5).forEach(function(r){
+                var scores=['direct',r.group||'ai'].map(function(m) {
+                    var metric=(r.metrics||{})[m]||{};
+                    return label[m]+' '+(typeof metric.score==='number'?metric.score+' ms':'未达标');
+                });
+                auditPair(more,r.name+' · 含失败成本',scores.join('　'));
+            });
+            auditNode(more,'div','dr-note','新冲突分批测速，持续使用的域名约每 10 分钟复测。当前出口可用时，另一条需连续两轮快至少 8% 且相差至少 50 ms，'+
+                '并保持当前出口满 20 分钟才切换。健康检查未达标时，优先切到测通的路径。');
+            auditNode(more,'div','dr-note','仅限受管 IPv4 的 443 端口。已建立的连接保持原状。单个域名到期后独立恢复原规则。');
+        }
+    }
+    function renderCrossAudit(x) {
+        var names=['百度','腾讯','Google','YouTube','ChatGPT','GitHub','Telegram','Telegram API',
+                   'Kimi','MiniMax','Moonshot','Qoder','Qwen','QwenLM'];
+        var roles={pf:'PF 旁路',direct:'直连',proxy:'代理组',ai:'AI 组',tg:'Telegram 组',block:'拦截',group:'其他组'};
+        var title='跨层核验';
+        if(!x || !Array.isArray(x.examples) || !x.hints || !Array.isArray(x.operators)) {
+            var errors={unverified:'当前没有同时核实 IPv4 接管范围、PF 运行表和核心版本。',
+                missing:'在当前数据文件中找不到引用的分类。',empty:'有分类或属性没有可用条目。',
+                ambiguous:'发现同名分类，无法确认实际匹配结果。',group:'路由引用了找不到的出口组。',
+                dnsServers:'请核对 DNS 上游的定义、引用和传输方式。',dnsSyntax:'有 DNS 写法超出本次核验范围。',
+                changed:'检查期间配置或数据发生变化，请重新核验。',expression:'有正则表达式无法安全推演。',
+                external:'本次检查不读取外部扩展库。',source:'路由依赖来源设备的额外信息，暂无法完整推演。',
+                selection:'请确认 DNS、路由和全局配置各选中一份。',routing:'请先复核已选路由中的未检查项。',
+                limit:'规则或数据量超过本次核验上限。',inverse:'暂不支持反向 GeoIP 分类。'};
+            auditCard('da-cross',title,'未完成','da-bad',
+                (x && errors[x.reason]) || '未能读取完整的跨层数据。可先查看上方两项独立核验。');
+            return;
+        }
+        var sample=x.sample||{}, h=x.hints, rows=x.examples, t=sample.totals||{};
+        var measured=x.status==='ok' && sample.status==='sample' && Array.isArray(sample.detail) &&
+            sample.detail.length===rows.length && Array.isArray(sample.paths);
+        if(measured)rows.forEach(function(r) {
+            if(!r.selection)return;
+            var d=sample.detail[r.id];
+            d.exitMismatch=['tcp','udp'].some(function(p) {
+                var n=r.selection==='direct'?(d[p+'_direct']||0)+(d[p+'_pf']||0):(d[p+'_'+r.selection]||0);
+                return n+(p==='udp'?(d.udp_block||0):0)!==d.answers;
+            });
+        });
+        function flagged(d) {return d && (d.exitMismatch || d.tcpBypass || d.udpBypass || d.nonPublic || d.rejected || d.redirect);}
+        var warnings=measured?rows.filter(function(row){return flagged(sample.detail[row.id]);}):[];
+        var hard=h.loop || x.telegramOverlap, partial=x.status!=='ok';
+        var badge=hard?'需复核':partial?'部分完成':warnings.length?'发现路径差异':measured?'样本一致':'仅规则推演';
+        var text=routeNumber(x.geoSites)+' 个 GeoSite 分类 · '+routeNumber(x.geoIPs)+' 个 GeoIP 分类 · '+
+            x.operators.length+' 个 DNS 上游 · '+routeNumber(x.classes)+' 类 IPv4 目标';
+        var box=auditCard('da-cross',title,badge,hard?'da-bad':!partial && !warnings.length && measured?'da-ok':'',text);
+        function alertText(msg){auditNode(box,'div','cx-alert','').textContent=msg;}
+        if(!x.dnsManaged)alertText('未启用受管来源的 DNS 接管，DNS 一栏只展示已保存的解析规则。');
+        if(x.truncated)alertText('域名样例达到上限，下方仅展示已核对部分。');
+        if(h.loop)alertText('有 '+h.loop+' 个样例命中循环的 DNS 转发规则。请核对响应规则及兜底目标。');
+        if(x.telegramOverlap)alertText('Telegram 地址范围内有 '+routeNumber(x.telegramOverlap)+' 个地址已在 PF 旁路中。');
+        if(warnings.length) {
+            var first=warnings[0], issue=sample.detail[first.id], affected=names[first.id]||'站点';
+            var msg=issue.exitMismatch?'有地址未命中选定出口，请复核域名和防火墙规则。':issue.nonPublic?'返回了非公网地址。请复核解析结果。':issue.rejected?'有应答与拒绝规则不一致。':
+                issue.redirect?'响应规则会转交其他上游，需核对实际选择。':
+                issue.unique+' 个不同地址中，'+issue.uniquePF+' 个命中 PF 旁路。命中时，后续代理或拦截规则不会执行。';
+            alertText(affected+' · '+msg+(warnings.length>1?' 共 '+warnings.length+' 个站点需复核。':''));
+        }
+        if(!measured) {
+            auditNode(box,'div','dr-note',sample.status==='changed'?'配置、数据或运行范围已经变化，上次终端样本已停用。':
+                sample.status==='expired'?'上次终端样本已超过 24 小时，当前展示规则推演。':'还没有当前版本的终端样本。');
+        }
+        var bar=auditNode(box,'div','cx-tools');
+        var segment=auditNode(bar,'div','cx-segment');
+        segment.setAttribute('role','group');segment.setAttribute('aria-label','查看核验结果');
+        var sampled=measured, expanded=false, only=false;
+        function button(parent,cls,label,click) {
+            var el=auditNode(parent,'button',cls,label);
+            el.type='button'; el.addEventListener('click',click);
+            return el;
+        }
+        function view(use) {sampled=use;only=false;expanded=false;draw();}
+        var actual=measured?button(segment,'','终端样本',function(){view(true);}):null;
+        var model=button(segment,'','规则推演',function(){view(false);});
+        var filter=button(bar,'cx-filter','只看差异 · '+warnings.length,function(){only=!only;draw();});
+        var intro=auditNode(box,'div','dr-note');intro.setAttribute('aria-live','polite');
+        var table=auditNode(box,'div','cx-table');table.setAttribute('role','table');
+        var controls=auditNode(box,'div','cx-controls');
+        var more=button(controls,'cx-more','',function(){expanded=!expanded;draw();});
+        var note=auditNode(controls,'span','dr-note','仅核对受管 IPv4 客户端。核验不会发起新查询。');
+        var labels=['站点','GeoSite','DNS 请求','旁路 / 地址','TCP 443','UDP 443'];
+        function cell(tr,index,cls,value,line) {
+            var td=auditNode(tr,'div',cls);td.setAttribute('role','cell');
+            if(index)auditNode(td,'span','cx-inline',labels[index]);
+            auditNode(td,'span','',value);
+            if(line)auditNode(td,'span','cx-num','第 '+line+' 行');
+        }
+        function describe(proto,record) {
+            return Object.keys(roles).filter(function(k){return record[proto+'_'+k]>0;})
+                .map(function(k){return roles[k];}).join(' / ')||'未确认';
+        }
+        function siteDetails(parent,tr,row,d) {
+            var label=names[row.id]||'站点';
+            var inner=auditNode(parent,'div','cx-detail');
+            inner.setAttribute('role','row');
+            var content=auditNode(inner,'div','cx-content');
+            content.setAttribute('role','cell');
+            content.setAttribute('aria-colspan','6');
+            var list=Array.isArray(sample.paths)?sample.paths.filter(function(p){return p[0]===row.id;}):[];
+            var targets=['direct','block','proxy','ai','tg','group'];
+            function line(label,text) {
+                var pair=auditNode(content,'div','cx-step');
+                auditNode(pair,'strong','',label);
+                auditNode(pair,'span','',text);
+            }
+            var decision=row.server<0?'拒绝':row.server?'上游 '+row.server:'原请求';
+            var request=(row.dns?'第 '+row.dns+' 行':'默认值')+' · '+decision;
+            if(row.loop)request+=' · 响应规则出现循环';
+            if(d && d.rejected)request+=' · 应答与拒绝规则不一致';
+            if(d && d.redirect)request+=' · 需核对后续转发';
+            if(d && d.nonPublic)request+=' · 含非公网地址';
+            line('DNS 请求',request);
+            if(row.selection)line('按速度选路',(roles[row.selection]||'未确认')+' · '+(d?
+                (d.exitMismatch?'实测应答存在差异':'本轮应答按同一出口处理'):'下方为应用测速结果前的原始路由'));
+            if(d) {
+                line('地址归属',d.unique+' 个不同地址，'+d.uniqueCN+' 个命中 ChinaRoute，'+d.uniquePF+' 个进入 PF 旁路');
+                line('样本计数',d.requests+' 次查询，共 '+d.answers+' 条 A 记录。下方按每次应答内去重的记录数统计。');
+                list.forEach(function(p){
+                    var target=roles[targets[p[3]]]||'其他组';
+                    var original=row[p[1]?'udp':'tcp'];
+                    var changed=row.selection && original && original.line===p[2] && roles[original.action]!==target;
+                    var match='第 '+p[2]+' 行 · '+(changed?roles[original.action]+'，择优后'+target:target);
+                    line((p[1]?'UDP':'TCP')+' 443',p[5]+' 条 · '+(p[4]?'PF 旁路，跳过路由。若进入核心会命中'+match:match));
+                });
+            }else{
+                line('判断范围','已识别域名，按没有其他 IP 条件命中的 IPv4 地址推演。');
+                line('PF 旁路',row.conditional?'部分目标地址可提前旁路，后续规则可能不执行。':'在本次推演范围内未发现域名规则被提前旁路。');
+                ['tcp','udp'].forEach(function(proto){
+                    var hit=row[proto]||{};
+                    line(proto.toUpperCase()+' 443',row.server<0?'请求已拒绝':
+                        hit.line?'第 '+hit.line+' 行 · '+(roles[hit.action]||'其他组'):'未确认');
+                });
+            }
+            inner.hidden=true;
+            inner.id='cx-detail-'+row.id;
+            var td=auditNode(tr,'div','cx-name');
+            td.setAttribute('role','cell');
+            var toggle=button(td,'cx-toggle',label,function(){
+                inner.hidden=!inner.hidden;
+                toggle.setAttribute('aria-expanded',String(!inner.hidden));
+            });
+            toggle.setAttribute('aria-expanded','false');
+            toggle.setAttribute('aria-controls',inner.id);
+            toggle.setAttribute('aria-label',label+' 分流明细');
+        }
+        function draw() {
+            if(actual)actual.setAttribute('aria-pressed',String(sampled));
+            model.setAttribute('aria-pressed',String(!sampled));
+            filter.hidden=!sampled || !warnings.length;
+            filter.setAttribute('aria-pressed',String(only));
+            labels[3]=sampled?'旁路 / 地址':'旁路影响';
+            intro.textContent=sampled?routeTime(sample.checked)+' · 两台受管设备 · '+t.requests+
+                ' 次 DNS 查询。按站点去重，结合已选规则回放。点击站点可查看命中行号。':
+                '假设识别到域名，目标在国内表外，未命中其他 IP 条件。点击站点可查看明细。';
+            table.setAttribute('aria-label',sampled?'终端 A 记录回放':'站点规则推演');
+            table.textContent='';
+            var header=auditNode(table,'div','cx-row cx-head');header.setAttribute('role','row');
+            labels.forEach(function(label){auditNode(header,'div','',label).setAttribute('role','columnheader');});
+            var list=rows.slice();
+            if(sampled)list=only?warnings.slice():warnings.concat(list.filter(function(r){return warnings.indexOf(r)<0;}));
+            more.hidden=list.length<=6;
+            more.textContent=expanded?'收起列表':'查看全部 '+list.length+' 个站点';
+            more.setAttribute('aria-expanded',String(expanded));
+            list.slice(0,expanded?list.length:6).forEach(function(row){
+                var d=sampled?sample.detail[row.id]:null;
+                var tr=auditNode(table,'div','cx-row'+(flagged(d)?' cx-hit':''));
+                tr.setAttribute('role','row');
+                siteDetails(table,tr,row,d);
+                cell(tr,1,'',row.sites?(row.cn?'国内':'其他')+' · '+row.sites+' 类':'未命中');
+                cell(tr,2,'',row.server<0?'拒绝':row.server?'上游 '+row.server:'原请求',row.dns);
+                cell(tr,3,'cx-count',d?d.uniquePF+' / '+d.unique:row.conditional?'依赖解析结果':'未见差异');
+                ['tcp','udp'].forEach(function(proto,index){
+                    var hit=row[proto]||{};
+                    cell(tr,index+4,'',d?describe(proto,d):row.server<0?'请求已拒绝':roles[hit.action]||'未确认',
+                        d || row.server<0?null:hit.line);
+                });
+            });
+        }
+        draw();
+        var details=auditNode(box,'details');
+        auditNode(details,'summary','','查看分类、解析上游与规则行号');
+        var stats=auditNode(details,'div','cx-notes');
+        if(measured && sample.kernelAddresses) {
+            auditPair(stats,'实查 PF 双表',routeNumber(sample.kernelAddresses)+' 个不同地址均一致');
+        }
+        auditPair(stats,'GeoSite 条目',routeNumber(x.patterns)+' 条');
+        auditPair(stats,'正则表达式',routeNumber(x.regex)+' 条');
+        auditPair(stats,'IPv4 区间',routeNumber(x.segments)+' 段');
+        auditPair(stats,'域名样例',routeNumber(x.nameCount)+' 个');
+        auditPair(stats,'DNS 请求 / 响应规则',x.request+' / '+x.response+' 条');
+        auditPair(stats,'国内与其他分类重叠',routeNumber(x.literalOverlap)+' 处');
+        auditPair(stats,'受解析结果影响的样例',routeNumber(h.conditional||0)+' 个');
+        if(x.telegram)auditPair(stats,'Telegram 地址命中旁路',routeNumber(x.telegramOverlap)+' 个',x.telegramOverlap);
+        var areas={cn:'地址在国内表内',private:'私网地址',outside:'地址在国内表外',host:'域名上游',ipv6:'IPv6 上游'};
+        x.operators.forEach(function(op){auditPair(stats,'上游 '+op.id+' · 第 '+op.line+' 行',op.type.toUpperCase()+' · '+areas[op.area]);});
+        auditNode(details,'div','dr-note','DNS 上游按配置顺序编号。上游地址分类只说明地址归属。网关连接上游与客户端进入 PF 使用各自的规则。');
+        (x.overrides||[]).forEach(function(y){
+            auditNode(details,'div','dr-note',y.count+' 个国内分类样例命中 DNS '+
+                (y.dns?'第 '+y.dns+' 行':'默认值')+'。目标在国内表外时，TCP 443 命中路由第 '+y.route+' 行，动作是'+(roles[y.action]||'其他组')+'。');
+        });
+        if(h.family)auditNode(details,'div','dr-note',h.family+' 个样例的 A 与 AAAA 请求使用不同的 DNS 动作。');
+        if(h.possibleLoop || h.redirect)auditNode(details,'div','dr-note','DNS 响应可能再次转发。上游返回的地址发生变化时，需要复核后续条件。');
+        if(h.reject || h.dnsReject)auditNode(details,'div','dr-note','部分样例的请求或应答命中拒绝规则，请确认拦截符合预期。');
+        auditNode(details,'div','dr-note','样例覆盖固定站点、显式域名与分类交集。分类可以重叠。推演只检查已保存的配置，终端回放使用上次验收的公开站点应答。');
+    }
+    function hideAudit() {
+        ds('da-results').hidden=true;
+        ds('da-results').dataset.revision='';
+        ds('da-status').textContent='只读核对 IPv4、GeoSite、GeoIP、DNS 与 PF，保留当前设置。';
+        ds('da-button').textContent='核验地址与规则';
+    }
+    function renderAudit(reply) {
+        renderAddressAudit(reply||{});
+        renderPolicyAudit(reply && reply.rules);
+        renderEgress(reply && reply.preview && reply.preview.egress);
+        renderCrossAudit(reply && reply.cross);
+        ds('da-status').textContent='本次检查 '+routeTime(Date.now()/1000)+'，不包含未保存的修改。';
+        ds('da-results').dataset.revision=(((reply||{}).preview||{}).proofs||{}).activeRevision||'';
+        ds('da-results').hidden=false;
+        ds('da-button').textContent='重新核验';
+    }
+    ds('da-dns').addEventListener('click',function(){activateTab('dns');});
+    ds('da-routing').addEventListener('click',function(){activateTab('routing');});
+    ds('da-button').addEventListener('click',function(){routeRequest('routePreview','da-status');});
+    function routeRequest(action, boxId) {
+        if(routeBusy || scopeBusy || serviceBusy || scopeTicket)return;
+        var box=ds(boxId);
+        if(boxId==='da-status' || action!=='routePreview')hideAudit();
+        if(boxId==='da-status'){
+            ds('da-button').textContent='正在核验…';
+            ds('da-results').setAttribute('aria-busy','true');
+        }
+        box.hidden=false;
+        box.textContent=action==='routePreview'?'正在读取防火墙地址库…':'正在核对并更新内核表…';
+        routeBusy=true;scopeControls();
+        apiPost('/api/daed/service/'+action).done(function(reply) {
+            if(boxId==='da-status'){if(selectedTab==='diagnose')renderAudit(reply);return;}
+            if(!reply || reply.status!=='ok') {
+                box.textContent=(reply && reply.reason)||'操作结果未确认，请重新核对。';
+                return;
+            }
+            if(action==='routePreview') {
+                var p=reply.preview||{};
+                var summary='IPv4 '+routeNumber(p.ipv4)+' 条，归并为 '+routeNumber(p.prefixes)+' 条。';
+                if(boxId==='dr-options-preview') {
+                    box.textContent=summary+' IPv6 '+routeNumber(p.ipv6)+' 条不参与联动。此预览不应用表单改动。'+(p.error||'');
+                } else {
+                    var changed=p.incoming || p.outgoing;
+                    box.textContent=summary+(changed?' 相比当前旁路，新增 '+routeNumber(p.incoming)+' 个地址，移出 '+
+                        routeNumber(p.outgoing)+' 个地址。':' 地址覆盖范围未变化。')+
+                        (p.protected?' 其中 '+routeNumber(p.protected)+' 个例外仍由 DAED 判断。':'')+
+                        ' 预计共 '+routeNumber(p.entries)+' 条 IPv4 旁路。'+(p.error||'');
+                }
+                return;
+            }
+            if(action==='routeRestore') {
+                box.textContent='回退已核验。手动同步后才会继续自动更新。';
+            } else {
+                box.textContent=reply.changed?(reply.chinaroute && reply.chinaroute.mode==='alias_cn'?
+                    '同步成功，已核对防火墙旁路表和 DAED 核心版本。':'同步成功，已逐条核对内核表。'):'核对完成，地址范围未变化。';
+            }
+        }).fail(function() {
+            box.textContent=boxId==='da-status'?'连接失败，本次未完成核验，请重试。':'连接失败，未能确认联动状态。';
+        }).always(function() {
+            if(boxId==='da-status'){
+                ds('da-results').removeAttribute('aria-busy');
+                if(selectedTab==='diagnose')ds('da-button').textContent='重新核验';
+                else hideAudit();
+            }
+            routeBusy=false;scopeControls();
+            if(action!=='routePreview')refreshTelemetry();
+        });
+    }
+    ds('dr-compare').addEventListener('click',function(){routeRequest('routePreview','dr-diff');});
+    ds('dr-options-check').addEventListener('click',function(){routeRequest('routePreview','dr-options-preview');});
+    ds('dr-settings').addEventListener('click',function(){
+        activateTab('general');
+        ds('f-bypass-mode').focus({preventScroll:true});
+        ds('f-bypass-mode').scrollIntoView({block:'center'});
+    });
+    ds('f-bypass-mode').addEventListener('change',routeOptions);
+    ds('dr-sync').addEventListener('click',function(){
+        ds('dr-confirm').hidden=true;
+        routeRequest('routeSync','dr-diff');
+    });
+    ds('dr-rollback').addEventListener('click',function(){
+        var r=(lastTelemetry||{}).chinaroute||{};
+        ds('dr-question').textContent=(r.previous?'恢复上一次通过校验的 ChinaRoute 快照？':'撤下别名新增的旁路，返回当前模式的基础表？')+
+            ' 自动更新将暂停，防火墙别名保持原样。';
+        ds('dr-confirm').hidden=false;
+        ds('dr-no').focus();
+    });
+    ds('dr-no').addEventListener('click',function(){
+        ds('dr-confirm').hidden=true;ds('dr-rollback').focus();
+    });
+    ds('dr-yes').addEventListener('click',function(){
+        ds('dr-confirm').hidden=true;routeRequest('routeRestore','dr-diff');
+    });
+
+    function scopeControls() {
+        var pending = !!scopeTicket;
+        var operating = scopeBusy || serviceBusy || routeBusy || pending || !!(lastTelemetry && lastTelemetry.trial_pending);
+        var locked = operating || !settingsReady;
+        routeControls(locked);
+        var status = lastTelemetry && lastTelemetry.status;
+        ds('btn-start').disabled=operating || status==='running' || status==='observe' || status==='starting';
+        ds('btn-stop').disabled=operating || status==='stopped' || status==='stopping';
+        ds('btn-reload').disabled=operating || status==='stopped' || status==='stopping' || status==='starting';
+        scopeButtons.forEach(function(b) {
+            b.disabled=locked; b.setAttribute('aria-pressed', String(b.dataset.scope === scopeMode));
+        });
+        ds('ds-include').hidden=scopeMode !== 'selected';
+        ds('f-include-sources').disabled=locked;
+        ds('f-exclude-sources').disabled=locked || scopeMode === 'observe';
+        ds('ds-cancel').hidden=!pending;
+        ds('ds-cancel').disabled=scopeBusy;
+        ds('ds-run').textContent=pending ? '确认保留' : '预检并试运行';
+        var running=lastTelemetry && ['running','observe'].indexOf(lastTelemetry.status)>=0;
+        ds('ds-run').disabled=scopeBusy || (!pending && (locked || !scopeDirty() || !running || !planValid || generalDirty));
+        ds('btn-save-apply').disabled=locked || !!scopeDirty();
+        ds('btn-reload-cfg').disabled=operating;
+        ds('ds-hint').textContent=pending ? '等待确认' : (generalDirty ? '先保存通用设置或重新读取配置' :
+            (!running ? '服务就绪后可试运行' : '只切换接管范围，无需重启'));
+    }
+    function scopePreview(doneMessage,style) {
+        clearTimeout(scopeTimer);
+        var epoch=++scopeEpoch, p=currentScope();
+        planValid=false; scopeControls();
+        ds('ds-count').textContent='—';
+        ds('ds-delta').textContent='正在核对范围';
+        ds('ds-summary').textContent='';
+        if (scopeMode==='selected' && !p.include_sources) {
+            ds('ds-delta').textContent='尚未选择设备';
+            scopeMessage('请输入 IP 或网段。要停止接管，请选择仅观察。','ds-warn');
+            return;
+        }
+        scopeTimer=setTimeout(function(){
+            apiPost('/api/daed/service/plan',p).done(function(result) {
+                if (epoch!==scopeEpoch) return;
+                if (!result || result.status!=='plan') {
+                    ds('ds-delta').textContent='无法预览';
+                    scopeMessage('请检查接管范围、地址格式和排除名单。','ds-bad'); return;
+                }
+                planValid=true; scopeControls();
+                ds('ds-count').textContent=result.sampled ? result.before+' → '+result.after+' 台' : '未采集';
+                ds('ds-delta').textContent=result.sampled ? '新增 '+result.added+' 台 · 退出 '+result.removed+' 台' : '设备数量未知';
+                ds('ds-summary').textContent='覆盖 '+result.addresses+' 个 IPv4 地址 · 排除优先';
+                if(doneMessage) {scopeMessage(doneMessage,style);return;}
+                if(lastTelemetry && lastTelemetry.trial_pending && !scopeTicket){
+                    scopeMessage('已有试运行，未确认会自动恢复。请稍后重新读取配置。','ds-warn');return;
+                }
+                if(!scopeDirty()){scopeMessage('排除设备沿用 OPNsense 原有网关。数量按近期 ARP 记录估算。');return;}
+                var note=scopeMode==='lan'?'全部 LAN 包括之后加入的设备。':scopeMode==='observe'?'所有客户端将交回原有策略。':'仅接管指定设备。';
+                scopeMessage(note+'试运行期间请验证客户端连接，60 秒内未确认将自动恢复。','ds-warn');
+            }).fail(function(){
+                if(epoch!==scopeEpoch)return;
+                ds('ds-delta').textContent='未核实';scopeMessage('预览请求失败，当前配置未更改。','ds-bad');
+            });
+        },240);
+    }
+    function scopeFinish(message,kind) {
+        clearInterval(scopeTick);scopeTicket='';scopeBusy=false;planValid=false;
+        settingsReady=false;scopeControls();scopeMessage(message,kind);
+        loadSettings(message,kind);refreshTelemetry();
+    }
+    function scopeAction(action) {
+        if(scopeBusy)return;
+        var trial=action==='trial';
+        if(trial && (!planValid || !scopeDirty() || generalDirty))return;
+        scopeBusy=true;scopeControls();clearInterval(scopeTick);
+        ++scopeEpoch;
+        scopeMessage(trial?'正在预检并回读防火墙规则…':'正在核对结果…');
+        apiPost('/api/daed/service/'+action,trial?currentScope():{id:scopeTicket}).done(function(r){
+            if(r && r.status==='pending' && r.id){
+                scopeBusy=false;scopeTicket=r.id;scopeControls();refreshTelemetry();
+                var deadline=Date.now()+Math.max(0,Number(r.remaining))*1000;
+                function count() {
+                    var left=Math.max(0,Math.ceil((deadline-Date.now())/1000));
+                    if(!left){scopeAction('revert');return;}
+                    scopeMessage('临时规则已核对，请验收客户端。剩余 '+left+' 秒，未确认将恢复原范围。','ds-warn');
+                }
+                scopeTick=setInterval(count,1000);count();
+            } else if(r && r.status==='confirmed') {
+                scopeFinish('已保存接管范围，实际规则回读通过。','ds-done');
+            } else if(r && r.status==='restored') {
+                scopeFinish('已恢复原有接管范围。','ds-done');
+            } else {
+                scopeFinish('操作未确认。请检查当前状态及体检结果。','ds-bad');
+            }
+        }).fail(function(){scopeFinish('通信中断，无法确认结果。未确认的试运行将自动到期。','ds-bad');});
+    }
+    scopeButtons.forEach(function(b) {
+        b.addEventListener('click',function(){scopeMode=b.dataset.scope;scopePreview();});
+    });
+    ['f-include-sources','f-exclude-sources'].forEach(function(id){
+        ds(id).addEventListener('input',function(){scopePreview();});
+    });
+    ds('ds-run').addEventListener('click',function(){scopeAction(scopeTicket?'confirm':'trial');});
+    ds('ds-cancel').addEventListener('click',function(){scopeAction('revert');});
+    ds('pane-general').addEventListener('change',function(e){
+        if(!ds('ds-panel').contains(e.target)){generalDirty=true;scopeControls();}
+    });
+
+    function loadSettings(doneMessage,kind) {
+        settingsReady=false;scopeControls();
+        if(typeof doneMessage !== 'string')doneMessage='';
         $.when(apiGet('/api/daed/settings/interfaces'), apiGet('/api/daed/settings/get')).done(function(rIf, rCfg) {
             availableIfaces = (rIf[0] && rIf[0].interfaces) || [];
             var g = (rCfg[0] && rCfg[0].daed && rCfg[0].daed.general) || {};
+            if (!Object.prototype.hasOwnProperty.call(g,'enabled')) {
+                scopeMessage('无法读取当前配置，编辑已暂停。','ds-bad');return;
+            }
             document.getElementById('f-enabled').checked = String(g.enabled) === '1';
             document.getElementById('f-dns-hijack').checked = String(g.dns_hijack) !== '0';
             document.getElementById('f-ipv6-proxy').checked = String(g.ipv6_proxy) === '1';
             document.getElementById('f-disable-lro').checked = String(g.disable_lan_lro) === '1';
-            document.getElementById('f-listen-addr').value = pickSelectedOption(g.listen_addr, '0.0.0.0');
+            document.getElementById('f-listen-addr').value = pickSelectedOption(g.listen_addr, '127.0.0.1');
             document.getElementById('f-listen-port').value = asPlainText(g.listen_port) || '2023';
             document.getElementById('f-bypass-mode').value = pickSelectedOption(g.bypass_mode, 'geoip_cn');
+            ds('f-route-auto').checked=String(g.route_auto)==='1';
+            ds('f-route-keep').value=asPlainText(g.route_keep);
+            routeOptions();
             document.getElementById('f-tun-mtu').value = pickSelectedOption(g.tun_mtu, '1500');
             document.getElementById('f-include-sources').value = asPlainText(g.include_sources);
             document.getElementById('f-exclude-sources').value = asPlainText(g.exclude_sources);
@@ -868,13 +2552,27 @@
                     if (g.lan_interfaces[ik] && Number(g.lan_interfaces[ik].selected) === 1) selectedIfaces.add(ik);
                 }
             }
+            savedLan = availableIfaces.filter(function(n) { return selectedIfaces.has(n.key); });
+            renderLanSummary();
             if (!selectedIfaces.size && availableIfaces.length) selectedIfaces.add(availableIfaces[0].key);
             renderIfaceSelector();
-        });
+            scopeMode=pickSelectedOption(g.scope_mode,'legacy');
+            if(!scopeLabels[scopeMode]){
+                var previous=normalizedList(ds('f-include-sources').value);
+                scopeMode=previous.toLowerCase()==='none'?'observe':(previous?'selected':'lan');
+            }
+            if(normalizedList(ds('f-include-sources').value).toLowerCase()==='none')ds('f-include-sources').value='';
+            settingsReady=true;generalDirty=false;scopeBaseline=JSON.stringify(currentScope());
+            scopePreview(doneMessage,kind);
+        }).fail(function(){scopeMessage('读取设置失败，请重试。','ds-bad');});
     }
 
+    var renderedNics = '';
     function renderNicsTable(nics) {
         var tbody = document.getElementById('nic-tbody');
+        var signature = JSON.stringify(nics || []);
+        if (renderedNics === signature) return;
+        renderedNics = signature;
         if (!nics || !nics.length) {
             tbody.innerHTML = '<tr><td colspan="5" class="text-muted">暂无已选 LAN 网卡信息</td></tr>';
             return;
@@ -895,62 +2593,203 @@
             }
             return '<tr>' +
                 '<td><b>' + esc(n.descr) + '</b> <span class="daed-mono">(' + esc(n.device) + ')</span>' + physHint + '</td>' +
-                '<td>' + esc(n.model) + '</td>' +
-                '<td class="daed-mono">' + esc(n.media) + ' · MTU ' + esc(n.mtu) + '</td>' +
-                '<td>' + b.join('') + '</td>' +
-                '<td class="' + (n.advice_level === 'warn' ? 'text-warning' : 'text-success') + '">' + esc(n.advice) + '</td>' +
+                '<td data-label="驱动与型号">' + esc(n.model) + '</td>' +
+                '<td data-label="链路速率 / MTU" class="daed-mono">' + esc(n.media) + ' · MTU ' + esc(n.mtu) + '</td>' +
+                '<td data-label="硬件加速">' + b.join('') + '</td>' +
+                '<td data-label="调优建议" class="' + (n.advice_level === 'warn' ? 'text-warning' : 'text-success') + '">' + esc(n.advice) + '</td>' +
                 '</tr>';
         }).join('');
     }
 
-    function refreshTelemetry() {
-        apiGet('/api/daed/service/status').done(function(d) {
-            var dot = document.getElementById('srv-dot');
-            var sum = document.getElementById('srv-summary');
-            var proc = d.proc || {};
-            var pf = d.pf || {};
-            if (d.status === 'running') {
-                dot.className = 'daed-dot is-up';
-                sum.textContent = '运行中 · ' + proc.rss_mb + ' MiB · PF旁路 ' + Number(pf.direct_table_entries || 0).toLocaleString() + ' 条';
-            } else if (d.status === 'standby') {
-                dot.className = 'daed-dot is-starting';
-                sum.textContent = '已暂停（原生直连） · ' + proc.rss_mb + ' MiB';
-            } else if (d.status === 'starting') {
-                dot.className = 'daed-dot is-starting';
-                sum.textContent = '启动中...';
-            } else {
-                dot.className = 'daed-dot';
-                sum.textContent = '已停止（原生直连）';
-            }
-            if (d.nics) renderNicsTable(d.nics);
+    var dpPoints = [], dpWorker = '';
+    function renderPerformance(d) {
+        var p = d.performance || {}, state = ds('dp-state'), now = Date.now();
+        var messages = {
+            unsupported:'当前核心未提供性能采样。可继续使用下方体检。',
+            inactive:'当前没有运行中的 TUN 工作线程。',
+            failed:'TUN 工作线程已退出，请核对服务和 PF 规则。',
+            warming:'正在等待第一份完整采样。',
+            stale:'最新采样已经过期，请检查工作线程状态。',
+            unknown:'暂时无法确认转发性能，请稍后重试。'
+        };
+        function set(name, value) { ds('dp-'+name).textContent=value; }
+        function count(n) { return n.toLocaleString('zh-CN'); }
+        function reading(name, val, unit) {
+            var el = ds('dp-'+name), suffix = document.createElement('span');
+            el.textContent = val;
+            if (unit) { suffix.textContent=' '+unit; el.appendChild(suffix); }
+        }
+        function rate(name, v) {
+            var unit = v >= 1e9 ? 1e9 : (v >= 1e6 ? 1e6 : (v >= 1000 ? 1000 : 1));
+            reading(name, (v/unit).toFixed(unit===1 || v/unit>=100 ? 0 : 1),
+                    unit===1e9?'Gbps':(unit===1e6?'Mbps':(unit===1000?'kbps':'bps')));
+        }
+        function dur(us) { return us >= 1000 ? (Math.ceil(us/10)/100).toFixed(2)+' ms' : count(us)+' µs'; }
+        var ok=p.state==='active' && p.interval_ms>0 && Number.isFinite(p.rx_ip_bytes_window)
+               && Number.isFinite(p.tx_ip_bytes_window) && (p.reactor==='kqueue'||p.reactor==='poll');
+        var dark=isOpnsenseDark();
+        ds('dp-panel').classList.toggle('ds-dark',dark);
+        ds('pane-diagnose').classList.toggle('ds-dark',dark);
+        ds('ds-panel').classList.toggle('ds-dark',dark);
+        ds('dp-values').hidden=!ok;
+        ds('dp-empty').hidden=ok;
+        state.className=ok?'dp-ok':'';
+        if (!ok) {
+            dpPoints=[]; dpWorker='';
+            state.textContent=p.state==='warming'?'采样中':'暂无采样';
+            set('empty',d.status==='stopped'?'服务已停止。':(messages[p.state]||messages.unknown));
+            return;
+        }
+        var key=String((d.proc||{}).pid)+'-'+p.instance;
+        if (key!==dpWorker) { dpPoints=[]; dpWorker=key; }
+        state.textContent='FreeBSD · '+p.reactor;
+        var rx=p.rx_ip_bytes_window*8000/p.interval_ms, tx=p.tx_ip_bytes_window*8000/p.interval_ms;
+        rate('rx',rx); rate('tx',tx);
+        var when=now-p.age_ms, last=dpPoints[dpPoints.length-1];
+        if (!last || when-last.t>600) dpPoints.push({t:when,rx:rx,tx:tx});
+        dpPoints=dpPoints.filter(function(x){return x.t>=now-60000 && x.t<=now;}).slice(-64);
+        var top=dpPoints.reduce(function(m,x){return Math.max(m,x.rx,x.tx);},1);
+        ['rx','tx'].forEach(function(k) {
+            var path='',prev=0;
+            dpPoints.forEach(function(x) {
+                var at=((x.t-now+60000)/60000*478+1).toFixed(2), height=(65-56*x[k]/top).toFixed(2);
+                path+=(x.t-prev>8200?'M':'L')+at+' '+height+'l.01 0 ';
+                prev=x.t;
+            });
+            ds('dp-'+k+'-line').setAttribute('d',path);
         });
+        set('scale','最近 60 秒 · 每 5 秒刷新');
+        set('at',new Date(when).toLocaleTimeString('zh-CN',{hour12:false}));
+        var cpu=Number.isFinite(p.cpu_permille)?p.cpu_permille/10:null;
+        set('cpu',cpu===null?'—':cpu.toFixed(1)+'%');
+        ds('dp-bar').style.width=(cpu===null?0:cpu)+'%';
+        ds('dp-bar').parentNode.hidden=cpu===null;
+        set('p95',p.turns_window?'≤ '+dur(p.work_p95_bound_us):'—');
+        set('max',p.turns_window?dur(p.work_max_us):'—');
+        reading('tcp',count(p.tcp_active),'/ '+count(p.tcp_capacity));
+        set('peak','峰值 '+count(p.tcp_peak)+' 条');
+        reading('udp',count(p.udp_in_depth+p.udp_out_depth),'包');
+        set('queues','收 '+count(p.udp_in_depth)+' · 发 '+count(p.udp_out_depth));
+        reading('pending',count(p.tun_pending),'/ '+count(p.tun_pending_capacity));
+        set('retry','重试成功 '+count(p.tun_retries_ok)+' 包');
+        reading('failed',count(p.tun_failed),'包');
+        ds('dp-failed').classList.toggle('dp-warn',p.tun_failed>0);
+        set('drops','UDP 丢弃 '+count(p.udp_dropped)+' 包');
+        ds('dp-drops').classList.toggle('dp-warn',p.udp_dropped>0);
+        var list=ds('dp-list');
+        list.textContent='';
+        function pair(label,n) {
+            var el=document.createElement('div'), item=document.createElement('b');
+            el.className='dp-pair'; el.textContent=label;
+            item.textContent=n; el.appendChild(item); list.appendChild(el);
+        }
+        function usage(peak,cap) { return count(peak)+' / '+count(cap); }
+        pair('采样窗口',count(p.interval_ms)+' ms');
+        pair('窗口内处理轮数',count(p.turns_window));
+        pair('UDP 收队列峰值 / 容量',usage(p.udp_in_peak,p.udp_in_capacity));
+        pair('UDP 发队列峰值 / 容量',usage(p.udp_out_peak,p.udp_out_capacity));
+        pair('UDP 收满 / 发满',usage(p.udp_in_full,p.udp_out_full));
+        pair('UDP 队列关闭或无效回包',count(p.udp_in_closed+p.udp_out_closed+p.udp_out_invalid));
+        pair('TCP 累计接入 / 拒绝',usage(p.tcp_accepted,p.tcp_rejected));
+        pair('握手 / 空闲 / 关闭超时',usage(p.half_open_expired,p.idle_expired)+' / '+count(p.closing_expired));
+        pair('本机 TCP 桥接错误',count(p.bridge_errors));
+        if (p.bridge_errors && p.bridge_details) {
+            var bridge = p.bridge_details;
+            pair('连接重置 / 管道断开',usage(bridge.reset,bridge.pipe));
+            pair('拒绝连接 / 其他桥接错误',usage(bridge.refused,bridge.other));
+        }
+        pair('TUN 写入受阻次数',count(p.tun_backpressure));
+        pair('TUN 待写峰值 / 满队列丢弃',usage(p.tun_pending_peak,p.tun_queue_full));
+        pair('TUN 读 / 写错误',usage(p.tun_read_errors,p.tun_write_errors));
+        pair('未处理的输入包',count(p.parse_rejects));
+        if (p.parse_rejects && p.reject_details) {
+            var rejected = p.reject_details;
+            pair('短包或无效 IP / 其他协议',usage(rejected.ip,rejected.other));
+            pair('分片 / UDP 格式异常',usage(rejected.fragment,rejected.udp));
+            pair('TCP 格式异常 / SYN 未接入',usage(rejected.tcp,rejected.syn));
+        }
+        pair('等待 / 唤醒错误',usage(p.poll_errors,p.signal_errors));
+    }
+
+    var polling = false;
+    function refreshTelemetry() {
+        if(polling || document.hidden)return;
+        polling=true;
+        function render(d) {
+            d=d||{};lastTelemetry=d;
+            var tag=ds('ds-live'), pf=d.pf||{}, ok=d.status==='running'||d.status==='observe';
+            var labels={running:'运行中',observe:'仅观察',standby:'已暂停',starting:'启动中',stopping:'停止中',
+                stopped:'已停止',degraded:'接管异常',unknown:'状态未知'};
+            var label=labels[d.status]||labels.unknown;
+            ds('srv-dot').className='daed-dot'+(ok?' is-up':(['unknown','degraded','starting','stopping'].indexOf(d.status)>=0?' is-starting':''));
+            ds('srv-label').textContent=label;
+            var rss=(d.proc||{}).rss_mb, direct=pf.direct_table_entries;
+            ds('srv-ram').textContent=ok && Number.isFinite(rss)?' · '+rss.toFixed(1)+' MiB':'';
+            var v4=pf.direct_table==='daed_route4';
+            ds('srv-rules').textContent=ok && pf.routes>0 && Number.isSafeInteger(direct) && direct>=0?
+                (v4?' · IPv4 旁路 ':' · PF 地址表 ')+direct.toLocaleString('zh-CN')+' 条':'';
+            var statusLink=ds('srv-status-tag');
+            statusLink.title=ds('srv-summary').textContent+(v4?
+                '。每条代表一个 IPv4 地址或网段，包含本机和自定义直连。':
+                '。PF 表统计 IPv4 和 IPv6 的地址与网段。')+'查看体检与网卡';
+            statusLink.setAttribute('aria-label',statusLink.title);
+            tag.textContent=ok?(d.trial_pending?'试运行 · ':'生效中 · ')+(scopeLabels[d.scope]||'待核对'):label;
+            tag.classList.toggle('ds-uncertain',!ok||!!d.trial_pending);
+            if (Array.isArray(d.nics)) {
+                reportLan = d.nics.filter(function(n) { return n && n.device; });
+                renderNicsTable(d.nics);
+            }
+            renderLanSummary();
+            renderPerformance(d);
+            renderRoute(d);
+            scopeControls();
+        }
+        apiGet('/api/daed/service/status').done(render).fail(function(){render({status:'unknown'});}).always(function(){polling=false;});
     }
 
     function runDiagnostics() {
         var tbody = document.getElementById('diag-tbody');
-        tbody.innerHTML = '<tr><td colspan="3" class="text-muted"><i class="fa fa-spinner fa-spin"></i> 正在执行全链路 7 项体检...</td></tr>';
+        tbody.innerHTML = '<tr><td colspan="3" class="text-muted"><i class="fa fa-spinner fa-spin"></i> 正在核对服务、PF、DNS 与备份…</td></tr>';
         apiGet('/api/daed/service/diagnose').done(function(res) {
             var checks = (res && res.checks) || [];
+            if (!checks.length) { tbody.innerHTML='<tr><td colspan="3">未读取到体检结果</td></tr>'; return; }
             tbody.innerHTML = checks.map(function(c) {
-                var badge = c.status === 'pass'
-                    ? '<span class="daed-badge daed-badge-ok">正常</span>'
-                    : (c.status === 'warn' ? '<span class="daed-badge daed-badge-warn">注意</span>' : '<span class="daed-badge daed-badge-err">异常</span>');
+                var badge = '<span class="daed-badge daed-badge-err">异常</span>';
+                if (c.status === 'pass') badge = '<span class="daed-badge daed-badge-ok">正常</span>';
+                if (c.status === 'warn') badge = '<span class="daed-badge daed-badge-warn">注意</span>';
+                if (c.status === 'idle') badge = '<span class="daed-badge text-muted">空闲</span>';
                 return '<tr><td><b>' + esc(c.name) + '</b></td><td>' + badge + '</td><td>' + esc(c.detail) + '</td></tr>';
             }).join('');
             if (res && res.nics) renderNicsTable(res.nics);
-        });
+        }).fail(function(){tbody.innerHTML='<tr><td colspan="3">体检请求失败，状态未知</td></tr>';});
     }
 
-    $('#maintabs a[data-daed-tab]').on('click', function(e) {
-        e.preventDefault();
-        activateTab($(this).attr('data-daed-tab'));
+    hostTabs.forEach(function(tab, index) {
+        tab.addEventListener('click', function(e) {
+            e.preventDefault();
+            activateTab(tab.dataset.daedTab);
+        });
+        tab.addEventListener('keydown', function(e) {
+            var n = hostTabs.length;
+            var next = {ArrowRight: (index+1)%n, ArrowLeft: (index+n-1)%n, Home: 0, End: n-1}[e.key];
+            if (e.key === ' ') {
+                e.preventDefault();
+                activateTab(tab.dataset.daedTab);
+                return;
+            }
+            if (typeof next !== 'number') return;
+            e.preventDefault();
+            hostTabs[next].focus({preventScroll:true});
+            activateTab(hostTabs[next].dataset.daedTab);
+        });
     });
 
     document.getElementById('btn-save-apply').addEventListener('click', function() {
         var btn = this;
         var msg = document.getElementById('save-status-msg');
-        btn.disabled = true;
-        msg.textContent = '正在保存并同步 PF 锚点...';
+        if(!settingsReady||scopeTicket||scopeBusy||scopeDirty())return;
+        scopeBusy=true;scopeControls();
+        msg.textContent = '正在保存并核对运行状态…';
         var payload = {
             daed: {
                 general: {
@@ -959,48 +2798,57 @@
                     listen_port: document.getElementById('f-listen-port').value,
                     lan_interfaces: Array.from(selectedIfaces).join(','),
                     bypass_mode: document.getElementById('f-bypass-mode').value,
+                    route_auto: !ds('dr-options').hidden && ds('f-route-auto').checked ? '1' : '0',
+                    route_keep: normalizedList(ds('f-route-keep').value),
                     dns_hijack: document.getElementById('f-dns-hijack').checked ? '1' : '0',
                     ipv6_proxy: document.getElementById('f-ipv6-proxy').checked ? '1' : '0',
                     tun_mtu: document.getElementById('f-tun-mtu').value,
                     disable_lan_lro: document.getElementById('f-disable-lro').checked ? '1' : '0',
-                    include_sources: document.getElementById('f-include-sources').value,
-                    exclude_sources: document.getElementById('f-exclude-sources').value,
                     extra_direct_cidrs: document.getElementById('f-extra-direct').value
                 }
             }
         };
         apiPost('/api/daed/settings/set', payload).done(function(res) {
             if (res && res.result === 'saved') {
-                apiPost('/api/daed/service/reconfigure').done(function() {
+                apiPost('/api/daed/service/reconfigure').done(function(result) {
+                    if(!result || result.status!=='ok'){
+                        msg.textContent='已保存，生效未确认';showToast('运行状态核对失败，请检查上方状态。',true);refreshTelemetry();return;
+                    }
+                    generalDirty=false;
                     msg.textContent = '已保存并生效';
-                    showToast('配置已保存并应用到 PF 锚点');
+                    showToast('通用设置已生效，运行状态核对通过');
                     refreshTelemetry();
                 }).fail(function() {
                     msg.textContent = '应用失败';
                     showToast('应用服务失败，请检查日志', true);
-                }).always(function() { btn.disabled = false; });
+                }).always(function() { scopeBusy=false;scopeControls(); });
             } else {
                 msg.textContent = '校验失败';
                 showToast('保存校验失败：' + JSON.stringify(res && res.validations || res), true);
-                btn.disabled = false;
+                scopeBusy=false;scopeControls();
             }
         }).fail(function() {
             msg.textContent = '请求失败';
             showToast('保存请求失败', true);
-            btn.disabled = false;
+            scopeBusy=false;scopeControls();
         });
     });
 
     function runServiceAction(btn, url, pendingText, okText, reloadFrame) {
-        btn.disabled = true;
+        if (btn.disabled || serviceBusy) return;
+        serviceBusy=true;
+        scopeControls();
         showToast(pendingText);
-        apiPost(url).done(function() {
+        apiPost(url).done(function(result) {
+            if(!result||result.status!=='ok'){
+                showToast('操作未通过运行状态核对，请检查服务。',true);refreshTelemetry();return;
+            }
             showToast(okText);
             refreshTelemetry();
             if (reloadFrame) {
                 setTimeout(function() {
                     var frame = document.getElementById('daed-console-frame');
-                    if (frame && frame.src) frame.src = frame.src;
+                    if (frame && frame.src && !frame.hidden) frame.src = frame.src;
                     refreshTelemetry();
                 }, 800);
             }
@@ -1008,25 +2856,46 @@
             showToast('操作请求失败，请检查服务日志', true);
             refreshTelemetry();
         }).always(function() {
-            btn.disabled = false;
+            serviceBusy=false;
+            scopeControls();
         });
     }
 
+    ds('srv-status-tag').addEventListener('click',function() {
+        activateTab('diagnose');
+        ds('daed-tab-diagnose').focus();
+    });
     document.getElementById('btn-reload-cfg').addEventListener('click', loadSettings);
     document.getElementById('btn-start').addEventListener('click', function() {
         runServiceAction(this, '/api/daed/service/start', '正在启动 Rust DAED...', '已启动', true);
     });
-    document.getElementById('btn-stop').addEventListener('click', function() {
-        runServiceAction(this, '/api/daed/service/stop', '正在停止并恢复原生直连...', '已停止', false);
+    var stopDialog=ds('daed-stop-dialog');
+    function confirmStop() {
+        runServiceAction(ds('btn-stop'), '/api/daed/service/stop', '正在停止并交回原有网关…', '已停止', false);
+    }
+    ds('btn-stop').addEventListener('click', function() {
+        if (typeof stopDialog.showModal !== 'function') {
+            if (window.confirm(ds('daed-stop-heading').textContent+' '+ds('daed-stop-note').textContent)) confirmStop();
+            return;
+        }
+        stopDialog.classList.toggle('ds-dark',isOpnsenseDark());
+        stopDialog.showModal();
+    });
+    ds('daed-stop-cancel').addEventListener('click',function(){ stopDialog.close(); });
+    ds('daed-stop-confirm').addEventListener('click',function(){
+        stopDialog.close();
+        confirmStop();
     });
     document.getElementById('btn-reload').addEventListener('click', function() {
-        runServiceAction(this, '/api/daed/service/reload', '正在零断流热重载...', '热重载完成', false);
+        runServiceAction(this, '/api/daed/service/reload', '正在重载配置...', '热重载完成', false);
     });
     document.getElementById('btn-run-diag').addEventListener('click', runDiagnostics);
 
+    if (mountConsole()) return;
+    document.addEventListener("visibilitychange",refreshTelemetry);
     loadSettings();
     refreshTelemetry();
-    activateTab('overview');
+    layoutConsole();
     setInterval(refreshTelemetry, 5000);
 })();
 </script>

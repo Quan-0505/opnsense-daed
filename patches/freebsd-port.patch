@@ -285,10 +285,61 @@ index 6270ea25..282ff8f3 100644
      Ok(())
  }
 diff --git a/crates/dae-daemon/src/daed_product/local_control.rs b/crates/dae-daemon/src/daed_product/local_control.rs
-index 737e243b..e8d232e7 100644
+index 737e243b..1dfc4f58 100644
 --- a/crates/dae-daemon/src/daed_product/local_control.rs
 +++ b/crates/dae-daemon/src/daed_product/local_control.rs
-@@ -370,21 +370,40 @@ fn ensure_local_control_peer_is_root(stream: &UnixStream) -> io::Result<()> {
+@@ -153,6 +153,23 @@ fn local_control_accept_loop(
+                 dispatch_local_control_stream(&app, stream, &reload_sender, &reload_busy);
+             }
+             Err(err) if err.kind() == io::ErrorKind::WouldBlock => {
++                #[cfg(target_os = "freebsd")]
++                {
++                    // Wake on a new client. The timeout only bounds shutdown latency.
++                    let mut fd = libc::pollfd {
++                        fd: listener.as_raw_fd(),
++                        events: libc::POLLIN,
++                        revents: 0,
++                    };
++                    // SAFETY: the listener and the single pollfd live across this call.
++                    let rc = unsafe {
++                        libc::poll(&mut fd, 1, LOCAL_CONTROL_ACCEPT_POLL_INTERVAL.as_millis() as i32)
++                    };
++                    if rc == 0 || (rc > 0 && fd.revents & libc::POLLIN != 0) {
++                        continue;
++                    }
++                    // Back off on unexpected errors instead of spinning.
++                }
+                 app.shutdown
+                     .wait_timeout(LOCAL_CONTROL_ACCEPT_POLL_INTERVAL);
+             }
+@@ -236,7 +253,11 @@ fn handle_local_control_status(app: &AppState) -> Value {
+     let runtime_running = app.runtime.is_running();
+     let runtime_required = app.runtime.runtime_required_for_readiness();
+     let ready = product_ready && (!runtime_required || runtime_running) && !shutting_down;
+-    json!({
++    #[cfg(target_os = "freebsd")]
++    let tun = dae_resident_dataplane::facade::freebsd_tun_status_json();
++    #[cfg(target_os = "freebsd")]
++    let ready = ready && tun.get("workerFailed").and_then(Value::as_bool) != Some(true);
++    let response = json!({
+         "ok": ready,
+         "ready": ready,
+         "productReady": product_ready,
+@@ -244,5 +265,12 @@ fn handle_local_control_status(app: &AppState) -> Value {
+         "runtimeRunning": runtime_running,
+         "runtimeRequired": runtime_required,
+         "contract": "local-control-readiness-v1",
+-    })
++    });
++    #[cfg(target_os = "freebsd")]
++    let response = {
++        let mut response = response;
++        response["freebsdTun"] = tun;
++        response
++    };
++    response
+ }
+@@ -370,21 +398,40 @@ fn ensure_local_control_peer_is_root(stream: &UnixStream) -> io::Result<()> {
  }
  
  fn local_control_peer_uid(stream: &UnixStream) -> io::Result<u32> {
@@ -2102,13 +2153,13 @@ index d74988e3..30b5f438 100644
      up: Option<bool>,
      routes_by_iface: &HashMap<String, Vec<Value>>,
 diff --git a/crates/dae-product-control/src/system_interfaces/lan.rs b/crates/dae-product-control/src/system_interfaces/lan.rs
-index 880a32a4..24d462df 100644
+index 880a32a4..b2381b1a 100644
 --- a/crates/dae-product-control/src/system_interfaces/lan.rs
 +++ b/crates/dae-product-control/src/system_interfaces/lan.rs
-@@ -99,6 +99,29 @@ fn is_usable_address(address: &str) -> bool {
-     }
+@@ -100,5 +100,31 @@ fn is_usable_address(address: &str) -> bool {
  }
  
+-fn is_lan_device(sysfs: &Path, name: &str) -> bool {
 +#[cfg(target_os = "freebsd")]
 +fn is_lan_device(_sysfs: &Path, name: &str) -> bool {
 +    if name.is_empty()
@@ -2132,9 +2183,54 @@ index 880a32a4..24d462df 100644
 +}
 +
 +#[cfg(not(target_os = "freebsd"))]
- fn is_lan_device(sysfs: &Path, name: &str) -> bool {
++use self::is_sysfs_lan_device as is_lan_device;
++
++#[cfg(any(test, not(target_os = "freebsd")))]
++fn is_sysfs_lan_device(sysfs: &Path, name: &str) -> bool {
      if name.is_empty()
          || name == "lo"
+@@ -225,4 +251,30 @@ mod tests {
+     }
+
++    #[cfg(target_os = "freebsd")]
++    #[test]
++    fn freebsd_uses_local_interface_names_without_linux_sysfs() {
++        let path = Path::new("/unused-sysfs");
++        for name in [
++            "",
++            "lo0",
++            "daed0",
++            "dae0",
++            "pflog0",
++            "pfsync0",
++            "enc0",
++            "tun0",
++            "tap0",
++            "wg0",
++            "tailscale0",
++            "gif0",
++            "gre0",
++        ] {
++            assert!(!is_lan_device(path, name), "{name}");
++        }
++        for name in ["vtnet0", "igc1", "mce0", "lagg0", "bridge0", "vlan01"] {
++            assert!(is_lan_device(path, name), "{name}");
++        }
++    }
++
+     #[test]
+     fn sysfs_excludes_bridge_members_tunnels_and_container_bridges() {
+@@ -259,8 +311,8 @@ mod tests {
+             "dae0",
+         ] {
+-            assert!(!is_lan_device(&root, name), "{name}");
++            assert!(!is_sysfs_lan_device(&root, name), "{name}");
+         }
+         for name in ["br-lan", "eth1"] {
+-            assert!(is_lan_device(&root, name), "{name}");
++            assert!(is_sysfs_lan_device(&root, name), "{name}");
+         }
+         fs::remove_dir_all(root).unwrap();
 diff --git a/crates/dae-product-core/src/process_metrics.rs b/crates/dae-product-core/src/process_metrics.rs
 index 737a8312..67632c25 100644
 --- a/crates/dae-product-core/src/process_metrics.rs
@@ -2706,7 +2802,7 @@ index f1833531..0e1900bf 100644
          packets.reserve(drain_budget.min(32) - packets.capacity());
      }
 diff --git a/crates/dae-resident-dataplane/src/udp/manager/router.rs b/crates/dae-resident-dataplane/src/udp/manager/router.rs
-index 0dbc6dc4..685f6575 100644
+index 0dbc6dc4..6081cb74 100644
 --- a/crates/dae-resident-dataplane/src/udp/manager/router.rs
 +++ b/crates/dae-resident-dataplane/src/udp/manager/router.rs
 @@ -44,18 +44,32 @@ impl ResidentUdpRouter {
@@ -2760,6 +2856,15 @@ index 0dbc6dc4..685f6575 100644
          !sniffed_domain.is_empty()
              && (outbound == OUTBOUND_CONTROL_PLANE_ROUTING
                  || (self.dial_mode == TcpDialMode::DomainPlusPlus
+@@ -235,7 +252,7 @@ impl ResidentUdpRouter {
+         query.mac = Some(initial.mac);
+         let outcome = self
+             .routing_matcher
+-            .match_query_detail(&query)
++            .match_forwarded(&query)
+             .map_err(|err| format!("resident UDP userspace reroute: {err}"))?;
+         Ok(BpfRoutingResult {
+             outbound: outcome.outbound.value(),
 @@ -302,7 +319,20 @@ impl ResidentUdpRouter {
          original_dst: SocketAddr,
      ) -> Result<BpfRoutingResult, String> {
@@ -2841,7 +2946,7 @@ index 5ad8689b..6900e0df 100644
  mod shadowsocks_stream;
  use shadowsocks_stream::{
 diff --git a/crates/dae-resident-tcp/src/ports/router.rs b/crates/dae-resident-tcp/src/ports/router.rs
-index 1e08a665..12470779 100644
+index 1e08a665..af0c3a11 100644
 --- a/crates/dae-resident-tcp/src/ports/router.rs
 +++ b/crates/dae-resident-tcp/src/ports/router.rs
 @@ -35,7 +35,7 @@ pub const TCP_SNIFF_BUFFER_LIMIT: usize = 64 * 1024;
@@ -2915,6 +3020,15 @@ index 1e08a665..12470779 100644
              routing_matcher,
              dns,
              dial_mode,
+@@ -253,7 +267,7 @@ impl ResidentTcpRouter {
+         if first_choose.should_reroute || final_outbound == OUTBOUND_CONTROL_PLANE_ROUTING {
+             let outcome = self
+                 .routing_matcher
+-                .match_query_detail(&Query {
++                .match_forwarded(&Query {
+                     source: Some(peer.ip()),
+                     dest: original_dst.ip(),
+                     source_port: Some(peer.port()),
 @@ -351,6 +365,22 @@ impl ResidentTcpRouter {
          peer: SocketAddr,
          original_dst: SocketAddr,
@@ -3079,3 +3193,840 @@ index 0d6dfa9d..5fc9ec25 100644
      let mut results = (0..requests.len()).map(|_| None).collect::<Vec<_>>();
      let mut groups = HashMap::<SocketAddr, Vec<usize>>::new();
      for (index, request) in requests.iter().enumerate() {
+diff --git a/crates/dae-product-geodata/src/helper.rs b/crates/dae-product-geodata/src/helper.rs
+index 260bd1a4..2736926b 100644
+--- a/crates/dae-product-geodata/src/helper.rs
++++ b/crates/dae-product-geodata/src/helper.rs
+@@ -153,13 +153,19 @@ pub fn prepare_geodata_with_helper(
+     let executable = std::env::current_exe()
+         .map_err(|error| io::Error::other(format!("resolve geodata helper executable: {error}")))?;
+-    let mut child = Command::new(executable)
++    let mut command = Command::new(executable);
++    if cfg!(target_os = "freebsd") {
++        // The inbound LAN PF anchor does not recapture locally originated HTTP.
++        command.env_remove(GEODATA_PREPARE_HELPER_SO_MARK_ENV);
++    } else {
++        command.env(
++            GEODATA_PREPARE_HELPER_SO_MARK_ENV,
++            GEODATA_HELPER_CONTROL_SO_MARK.to_string(),
++        );
++    }
++    let mut child = command
+         .args(["geodata-prepare-helper", "--stdin-json"])
+         .stdin(Stdio::piped())
+         .stdout(Stdio::null())
+         .stderr(Stdio::null())
+-        .env(
+-            GEODATA_PREPARE_HELPER_SO_MARK_ENV,
+-            GEODATA_HELPER_CONTROL_SO_MARK.to_string(),
+-        )
+         .spawn()
+         .map(GeodataHelperChild::new)
+diff --git a/crates/dae-product-subscription/src/helper_process.rs b/crates/dae-product-subscription/src/helper_process.rs
+index 5ad160e5..3db2b38a 100644
+--- a/crates/dae-product-subscription/src/helper_process.rs
++++ b/crates/dae-product-subscription/src/helper_process.rs
+@@ -59,13 +59,19 @@ pub fn prepare_subscription_with_helper(
+         io::Error::other(format!("resolve subscription helper executable: {error}"))
+     })?;
+-    let mut child = Command::new(executable)
++    let mut command = Command::new(executable);
++    if cfg!(target_os = "freebsd") {
++        // The inbound LAN PF anchor does not recapture locally originated HTTP.
++        command.env_remove(SUBSCRIPTION_PREPARE_HELPER_SO_MARK_ENV);
++    } else {
++        command.env(
++            SUBSCRIPTION_PREPARE_HELPER_SO_MARK_ENV,
++            SUBSCRIPTION_HELPER_CONTROL_SO_MARK.to_string(),
++        );
++    }
++    let mut child = command
+         .args(["subscription-prepare-helper", "--stdin-json"])
+         .stdin(Stdio::piped())
+         .stdout(Stdio::null())
+         .stderr(Stdio::null())
+-        .env(
+-            SUBSCRIPTION_PREPARE_HELPER_SO_MARK_ENV,
+-            SUBSCRIPTION_HELPER_CONTROL_SO_MARK.to_string(),
+-        )
+         .spawn()
+         .map(SubscriptionHelperChild::new)
+diff --git a/crates/dae-product-control/src/file_import/stage.rs b/crates/dae-product-control/src/file_import/stage.rs
+index f66a179b..cecd3a63 100644
+--- a/crates/dae-product-control/src/file_import/stage.rs
++++ b/crates/dae-product-control/src/file_import/stage.rs
+@@ -154,20 +154,31 @@ fn stage_group_policy(
+     policy: &DynamicFunctionValue,
+ ) -> io::Result<(String, Vec<(String, String)>)> {
++    // Text parsing stores a single call (e.g. fixed("1")) in a one-item
++    // FunctionList. Only flatten that representation, never an expression.
++    let unsupported =
++        || invalid_dae_file("group policy expression cannot be represented by one product policy");
++    let single = |f: &dae_config::Function| {
++        if f.not
++            || f.params
++                .iter()
++                .any(|p| !p.and_functions.is_empty() || !p.annotation.is_empty())
++        {
++            return Err(unsupported());
++        }
++        let args = f
++            .params
++            .iter()
++            .map(|p| (p.key.clone(), p.val.clone()))
++            .collect();
++        Ok((f.name.clone(), args))
++    };
+     let (name, params) = match policy {
+         DynamicFunctionValue::String(name) => (name.clone(), Vec::new()),
+-        DynamicFunctionValue::Function(function) if !function.not => (
+-            function.name.clone(),
+-            function
+-                .params
+-                .iter()
+-                .map(|param| (param.key.clone(), param.val.clone()))
+-                .collect(),
+-        ),
++        DynamicFunctionValue::Function(f) => single(f)?,
++        DynamicFunctionValue::FunctionList(functions) => match functions.as_slice() {
++            [f] => single(f)?,
++            _ => return Err(unsupported()),
++        },
+         DynamicFunctionValue::Nil => (DEFAULT_PRODUCT_GROUP_POLICY.to_owned(), Vec::new()),
+-        DynamicFunctionValue::Function(_) | DynamicFunctionValue::FunctionList(_) => {
+-            return Err(invalid_dae_file(
+-                "group policy expression cannot be represented by one product policy",
+-            ));
+-        }
+     };
+     if !SUPPORTED_GROUP_POLICIES.contains(&name.as_str()) {
+@@ -199,2 +210,79 @@ fn reject_unrepresentable_group_options(group: &dae_config::Group) -> io::Result
+     Ok(())
+ }
++
++#[cfg(test)]
++mod policy_roundtrip {
++    use super::stage_group_policy;
++    use dae_config::{DynamicFunctionValue as Value, Function, Param};
++
++    fn fixed() -> Function {
++        Function {
++            name: "fixed".into(),
++            params: vec![Param {
++                val: "1".into(),
++                ..Default::default()
++            }],
++            ..Default::default()
++        }
++    }
++
++    #[test]
++    fn preserves_positional_and_named_parameters_and_order() {
++        let expected = ("fixed".into(), vec![(String::new(), "1".into())]);
++        assert_eq!(
++            stage_group_policy(&Value::Function(fixed())).unwrap(),
++            expected
++        );
++        assert_eq!(
++            stage_group_policy(&Value::FunctionList(vec![fixed()])).unwrap(),
++            expected
++        );
++        let mut f = Function {
++            name: "min".into(),
++            ..Default::default()
++        };
++        for (key, val) in [("a", "30s"), ("b", "10"), ("a", "30s")] {
++            f.params.push(Param {
++                key: key.into(),
++                val: val.into(),
++                ..Default::default()
++            });
++        }
++        assert_eq!(
++            stage_group_policy(&Value::FunctionList(vec![f])).unwrap(),
++            (
++                "min".into(),
++                vec![
++                    ("a".into(), "30s".into()),
++                    ("b".into(), "10".into()),
++                    ("a".into(), "30s".into())
++                ]
++            )
++        );
++    }
++
++    #[test]
++    fn rejects_lossy_or_unknown_group_expressions() {
++        assert!(stage_group_policy(&Value::FunctionList(vec![])).is_err());
++        assert!(stage_group_policy(&Value::FunctionList(vec![fixed(), fixed()])).is_err());
++        let mut nested = fixed();
++        nested.params[0].and_functions.push(fixed());
++        let mut annotated = fixed();
++        annotated.params[0].annotation.push(Param::default());
++        for f in [
++            nested,
++            annotated,
++            Function {
++                not: true,
++                ..fixed()
++            },
++            Function {
++                name: "unknown".into(),
++                ..fixed()
++            },
++        ] {
++            assert!(stage_group_policy(&Value::Function(f.clone())).is_err());
++            assert!(stage_group_policy(&Value::FunctionList(vec![f])).is_err());
++        }
++    }
++}
+diff --git a/crates/dae-daemon/src/production_runtime_owner/resident_routing.rs b/crates/dae-daemon/src/production_runtime_owner/resident_routing.rs
+index c67b84ba..6e534997 100644
+--- a/crates/dae-daemon/src/production_runtime_owner/resident_routing.rs
++++ b/crates/dae-daemon/src/production_runtime_owner/resident_routing.rs
+@@ -294,6 +294,8 @@ fn resident_routing_apply_checksum(plan: &types::ResidentRoutingPlan) -> u64 {
+     for prefixes in &plan.lpm_sets {
+         prefixes.len().hash(&mut hasher);
+         for prefix in prefixes.iter() {
++            #[cfg(target_os = "freebsd")]
++            prefix.is_china_route4().hash(&mut hasher);
+             prefix.addr().hash(&mut hasher);
+             prefix.bits().hash(&mut hasher);
+         }
+diff --git a/crates/dae-resident-dataplane/src/geodata.rs b/crates/dae-resident-dataplane/src/geodata.rs
+index 2e10f28a..a18aaa42 100644
+--- a/crates/dae-resident-dataplane/src/geodata.rs
++++ b/crates/dae-resident-dataplane/src/geodata.rs
+@@ -437,6 +437,18 @@ pub(crate) fn load_geoip_params(
+     if loaded.value.inverse_match {
+         return Err("not support inverse match yet".to_owned());
+     }
++    // Both the host matcher and DNS response rules use this resolver. Keep
++    // CN IPv6 and all unrelated categories exactly as delivered by GeoIP.
++    #[cfg(target_os = "freebsd")]
++    let mut loaded = loaded;
++    #[cfg(target_os = "freebsd")]
++    if filename == "geoip.dat"
++        && code.eq_ignore_ascii_case("cn")
++        && std::env::var("DAED_BYPASS_MODE").as_deref() == Ok("alias_cn")
++    {
++        loaded.value.cidrs.retain(|net| net.contains(':'));
++        loaded.value.cidrs.push(IpPrefix::CHINA_ROUTE4_TOKEN.to_owned());
++    }
+     let output_count = loaded.value.cidrs.len();
+     let expanded_string_bytes = loaded.value.cidrs.iter().map(String::len).sum();
+     geodata_report.lookups.push(GeodataLookup {
+@@ -888,6 +900,11 @@ fn shared_string_set_key(kind: &'static str, key: &str, values: &[String]) -> Sh
+ fn shared_prefix_set_key(prefixes: &[IpPrefix]) -> SharedSetCacheKey {
+     let mut hash = Sha256::new();
+     for prefix in prefixes {
++        #[cfg(target_os = "freebsd")]
++        if prefix.is_china_route4() {
++            hash.update([0xff]);
++            continue;
++        }
+         match prefix.addr() {
+             std::net::IpAddr::V4(addr) => {
+                 hash.update([4]);
+diff --git a/crates/dae-resident-dataplane/src/host_routing_plan/parsers.rs b/crates/dae-resident-dataplane/src/host_routing_plan/parsers.rs
+index 132c68f6..28028be9 100644
+--- a/crates/dae-resident-dataplane/src/host_routing_plan/parsers.rs
++++ b/crates/dae-resident-dataplane/src/host_routing_plan/parsers.rs
+@@ -63,6 +63,10 @@ pub(super) fn parse_ip_prefix_group(
+
+ pub(super) fn parse_ip_prefix(value: &str) -> Result<IpPrefix, String> {
+     let value = value.trim_matches('\'').trim_matches('"');
++    #[cfg(target_os = "freebsd")]
++    if value == IpPrefix::CHINA_ROUTE4_TOKEN {
++        return IpPrefix::parse(value).map_err(|err| err.to_string());
++    }
+     if let Some((addr, bits)) = value.split_once('/') {
+         let addr = IpAddr::from_str(addr).map_err(|err| format!("invalid ip {value}: {err}"))?;
+         let bits = bits
+diff --git a/crates/dae-routing/src/prefix.rs b/crates/dae-routing/src/prefix.rs
+index 6393ceeb..d36bb990 100644
+--- a/crates/dae-routing/src/prefix.rs
++++ b/crates/dae-routing/src/prefix.rs
+@@ -7,10 +7,42 @@ use crate::RoutingError;
+ mod index;
+ use self::index::IpPrefixLookup;
+-
++
++// FreeBSD uses a process-local callback for the live CN v4 set. The flag is
++// distinct from every literal prefix, including 0.0.0.0/32 and 0.0.0.0/0.
++#[cfg(target_os = "freebsd")]
++pub static CHINA_ROUTE4: std::sync::OnceLock<fn(std::net::Ipv4Addr) -> bool> =
++    std::sync::OnceLock::new();
++
++#[cfg(target_os = "freebsd")]
++thread_local! {
++    static IGNORE_CN: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
++}
++
++#[cfg(target_os = "freebsd")]
++pub(crate) fn without_china_route4<T>(lookup: impl FnOnce() -> T) -> T {
++    // Synchronous, per thread, scoped to a single second match. All literal
++    // prefixes, user rules and mandatory actions stay in the matcher.
++    struct Reset(bool);
++    impl Drop for Reset {
++        fn drop(&mut self) {
++            IGNORE_CN.set(self.0);
++        }
++    }
++    let _reset = Reset(IGNORE_CN.replace(true));
++    lookup()
++}
++
++#[cfg(target_os = "freebsd")]
++fn china_route4_matches(ip: std::net::Ipv4Addr) -> bool {
++    !IGNORE_CN.get() && CHINA_ROUTE4.get().is_some_and(|matches| matches(ip))
++}
++
+ #[derive(Clone, Debug, Eq, PartialEq)]
+ pub struct IpPrefix {
+     addr: IpAddr,
+     bits: u8,
++    #[cfg(target_os = "freebsd")]
++    china_route4: bool,
+ }
+-
++
+ #[derive(Clone, Debug)]
+@@ -62,15 +94,41 @@ impl IpPrefix {
+                 bits,
+             });
+         }
+-        Ok(Self { addr, bits })
++        Ok(Self {
++            addr,
++            bits,
++            #[cfg(target_os = "freebsd")]
++            china_route4: false,
++        })
++    }
++
++    #[cfg(target_os = "freebsd")]
++    pub const CHINA_ROUTE4_TOKEN: &'static str = "@ChinaRoute/4";
++
++    #[cfg(target_os = "freebsd")]
++    pub fn is_china_route4(&self) -> bool {
++        self.china_route4
+     }
+-
++
+     pub fn parse(input: &str) -> Result<Self, RoutingError> {
++        #[cfg(target_os = "freebsd")]
++        if input == Self::CHINA_ROUTE4_TOKEN {
++            return Ok(Self {
++                addr: IpAddr::V4(std::net::Ipv4Addr::UNSPECIFIED),
++                bits: 32,
++                china_route4: true,
++            });
++        }
+         let Some((addr, bits)) = input.split_once('/') else {
+             let addr = IpAddr::from_str(input)
+                 .map_err(|_| RoutingError::InvalidPrefix(input.to_owned()))?;
+             let bits = if addr.is_ipv4() { 32 } else { 128 };
+-            return Ok(Self { addr, bits });
++            return Ok(Self {
++            addr,
++            bits,
++            #[cfg(target_os = "freebsd")]
++            china_route4: false,
++        });
+         };
+-
++
+         let addr =
+@@ -85,7 +143,12 @@ impl IpPrefix {
+                 bits,
+             });
+         }
+-        Ok(Self { addr, bits })
++        Ok(Self {
++            addr,
++            bits,
++            #[cfg(target_os = "freebsd")]
++            china_route4: false,
++        })
+     }
+-
++
+     pub const fn bits(&self) -> u8 {
+@@ -97,6 +160,10 @@ impl IpPrefix {
+     }
+-
++
+     pub fn contains(&self, addr: IpAddr) -> bool {
++        #[cfg(target_os = "freebsd")]
++        if self.china_route4 {
++            return matches!(addr, IpAddr::V4(ip) if china_route4_matches(ip));
++        }
+         match (self.addr, addr) {
+             (IpAddr::V4(prefix), IpAddr::V4(addr)) => prefix_contains(
+                 u32::from(prefix) as u128,
+@@ -122,6 +189,10 @@ impl FromStr for IpPrefix {
+-
++
+ impl std::fmt::Display for IpPrefix {
+     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
++        #[cfg(target_os = "freebsd")]
++        if self.china_route4 {
++            return f.write_str(Self::CHINA_ROUTE4_TOKEN);
++        }
+         write!(f, "{}/{}", self.addr, self.bits)
+     }
+ }
+diff --git a/crates/dae-routing/src/prefix/index.rs b/crates/dae-routing/src/prefix/index.rs
+index 7519e9c7..371921e8 100644
+--- a/crates/dae-routing/src/prefix/index.rs
++++ b/crates/dae-routing/src/prefix/index.rs
+@@ -37,6 +37,8 @@ impl IpPrefixLookup {
+
+ #[derive(Clone, Debug)]
+ pub(super) struct IpRangeIndex {
++    #[cfg(target_os = "freebsd")]
++    china_route4: bool,
+     ipv4: Vec<PrefixRange<u32>>,
+     ipv6: Vec<PrefixRange<u128>>,
+ }
+@@ -49,7 +51,14 @@ impl IpRangeIndex {
+             .count();
+         let mut ipv4 = Vec::with_capacity(ipv4_count);
+         let mut ipv6 = Vec::with_capacity(prefixes.len() - ipv4_count);
++        #[cfg(target_os = "freebsd")]
++        let mut china_route4 = false;
+         for prefix in prefixes {
++            #[cfg(target_os = "freebsd")]
++            if prefix.is_china_route4() {
++                china_route4 = true;
++                continue;
++            }
+             match prefix.addr() {
+                 IpAddr::V4(addr) => {
+                     let mask = prefix_mask_u32(prefix.bits());
+@@ -70,6 +79,8 @@ impl IpRangeIndex {
+             }
+         }
+         Self {
++            #[cfg(target_os = "freebsd")]
++            china_route4,
+             ipv4: merge_ranges(ipv4),
+             ipv6: merge_ranges(ipv6),
+         }
+@@ -77,7 +88,13 @@ impl IpRangeIndex {
+
+     fn contains(&self, addr: IpAddr) -> bool {
+         match addr {
+-            IpAddr::V4(addr) => range_contains(&self.ipv4, u32::from(addr)),
++            IpAddr::V4(addr) => {
++                #[cfg(target_os = "freebsd")]
++                if self.china_route4 && super::china_route4_matches(addr) {
++                    return true;
++                }
++                range_contains(&self.ipv4, u32::from(addr))
++            }
+             IpAddr::V6(addr) => range_contains(&self.ipv6, u128::from(addr)),
+         }
+     }
+diff --git a/crates/dae-resident-dns/src/runtime/transport/plain.rs b/crates/dae-resident-dns/src/runtime/transport/plain.rs
+index e8ae26aa..9d36e880 100644
+--- a/crates/dae-resident-dns/src/runtime/transport/plain.rs
++++ b/crates/dae-resident-dns/src/runtime/transport/plain.rs
+@@ -387,13 +387,17 @@ impl ResidentDnsUdpForwarder {
+             .get(shard_index)
+             .ok_or_else(|| format!("DNS UDP forwarder shard {shard_index} is missing"))?;
+         let mut handle = shard.handle.lock().await;
+-        let replacing_closed = handle
++        let replace = handle
+             .as_ref()
+             .is_some_and(ResidentDnsUdpMultiplexHandle::is_closed);
+-        if handle
+-            .as_ref()
+-            .is_none_or(ResidentDnsUdpMultiplexHandle::is_closed)
+-        {
++        // Keep the previous actor alive for outstanding exchanges. New requests
++        // share a replacement opened with the original resolver and socket mark.
++        #[cfg(target_os = "freebsd")]
++        let replace = replace
++            || handle
++                .as_mut()
++                .is_some_and(|actor| actor.source_changed(self.target, self.mark));
++        if handle.is_none() || replace {
+             let mut actor_config = self
+                 .runtime_config
+                 .actor_partition(shard_index, self.shards.len());
+@@ -416,7 +420,7 @@ impl ResidentDnsUdpForwarder {
+                 .opened
+                 .store(true, std::sync::atomic::Ordering::Release);
+             *handle = Some(opened);
+-            if replacing_closed && let Some(opened) = handle.as_ref() {
++            if replace && let Some(opened) = handle.as_ref() {
+                 opened.record_recreated();
+             }
+         }
+diff --git a/crates/dae-resident-dns/src/runtime/transport/udp_multiplex.rs b/crates/dae-resident-dns/src/runtime/transport/udp_multiplex.rs
+index a06c4d68..e19370b8 100644
+--- a/crates/dae-resident-dns/src/runtime/transport/udp_multiplex.rs
++++ b/crates/dae-resident-dns/src/runtime/transport/udp_multiplex.rs
+@@ -34,6 +34,8 @@ pub struct ResidentDnsUdpMultiplexHandle {
+     metrics: Arc<ResidentDataplaneMetrics>,
+     payload_admission: ResidentUdpPayloadAdmission,
+     _lifecycle: Arc<ResidentDnsUdpActorLifecycle>,
++    #[cfg(target_os = "freebsd")]
++    source: FreeBsdDnsSource,
+     #[cfg(all(test, feature = "dns-runtime-tests"))]
+     attempts: usize,
+     attempt_timeout: Duration,
+@@ -229,6 +231,11 @@ fn start_udp_multiplex_actor(
+     runtime: &ResidentDnsUdpRuntimeConfig,
+     metrics: Arc<ResidentDataplaneMetrics>,
+ ) -> ResidentDnsUdpActorRegistration<ResidentDnsUdpMultiplexHandle> {
++    #[cfg(target_os = "freebsd")]
++    let source = FreeBsdDnsSource {
++        address: socket.local_addr().ok().map(|addr| addr.ip()),
++        checked: time::Instant::now(),
++    };
+     let config = UdpMultiplexActorConfig::new(runtime, Arc::clone(&metrics));
+     let (sender, receiver) = tokio::sync::mpsc::channel(config.queue_capacity);
+     let cancellation_notify = Arc::new(tokio::sync::Notify::new());
+@@ -261,6 +268,8 @@ fn start_udp_multiplex_actor(
+             metrics,
+             payload_admission: runtime.payload_admission.clone(),
+             _lifecycle: Arc::clone(&lifecycle),
++            #[cfg(target_os = "freebsd")]
++            source,
+             #[cfg(all(test, feature = "dns-runtime-tests"))]
+             attempts: runtime.attempts,
+             attempt_timeout: runtime.attempt_timeout,
+@@ -271,7 +280,52 @@ fn start_udp_multiplex_actor(
+     }
+ }
+
++// A connected UDP socket keeps the source selected at connect(2). During
++// FreeBSD boot the backup route can be ready before the PPPoE address.
++// Check the route only on use, under the existing per-shard lock. A fresh
++// UDP connect obtains the kernel's current choice without sending a query.
++#[cfg(target_os = "freebsd")]
++#[derive(Clone)]
++struct FreeBsdDnsSource {
++    address: Option<IpAddr>,
++    checked: time::Instant,
++}
++
++#[cfg(target_os = "freebsd")]
++impl FreeBsdDnsSource {
++    const CHECK_INTERVAL: Duration = Duration::from_secs(1);
++
++    fn changed(&mut self, probe: impl FnOnce() -> std::io::Result<IpAddr>) -> bool {
++        let now = time::Instant::now();
++        if now.duration_since(self.checked) < Self::CHECK_INTERVAL {
++            return false;
++        }
++        self.checked = now;
++        // Do not discard a live actor when the route is temporarily absent.
++        probe().is_ok_and(|source| Some(source) != self.address)
++    }
++
++    fn probe(target: SocketAddr, mark: u32) -> std::io::Result<IpAddr> {
++        let wildcard = match target {
++            SocketAddr::V4(_) => IpAddr::V4(Ipv4Addr::UNSPECIFIED),
++            SocketAddr::V6(_) => IpAddr::V6(Ipv6Addr::UNSPECIFIED),
++        };
++        let socket = std::net::UdpSocket::bind(SocketAddr::new(wildcard, 0))?;
++        if mark != 0 {
++            set_socket_mark(socket.as_raw_fd(), mark)?;
++        }
++        socket.connect(target)?;
++        Ok(socket.local_addr()?.ip())
++    }
++}
++
+ impl ResidentDnsUdpMultiplexHandle {
++    #[cfg(target_os = "freebsd")]
++    pub(super) fn source_changed(&mut self, target: SocketAddr, mark: u32) -> bool {
++        self.source
++            .changed(|| FreeBsdDnsSource::probe(target, mark))
++    }
++
+     pub fn is_closed(&self) -> bool {
+         self.sender.is_closed()
+     }
+diff --git a/crates/dae-resident-dns/src/runtime/transport/udp_multiplex/tests.rs b/crates/dae-resident-dns/src/runtime/transport/udp_multiplex/tests.rs
+index 8e099147..23df9dca 100644
+--- a/crates/dae-resident-dns/src/runtime/transport/udp_multiplex/tests.rs
++++ b/crates/dae-resident-dns/src/runtime/transport/udp_multiplex/tests.rs
+@@ -400,3 +400,131 @@ fn large_dns_response_for_query(query: &[u8]) -> Vec<u8> {
+     response.resize(response.len() + FIXTURE_RDATA_LEN, 0x5a);
+     response
+ }
++
++#[cfg(target_os = "freebsd")]
++#[test]
++fn freebsd_source_probe_is_rate_limited_and_does_not_invalidate_on_failure() {
++    let ip = IpAddr::V4(Ipv4Addr::LOCALHOST);
++    let mut source = FreeBsdDnsSource {
++        address: Some(ip),
++        checked: time::Instant::now(),
++    };
++    for _ in 0..500 {
++        assert!(!source.changed(|| panic!("unexpected extra route lookup")));
++    }
++    source.checked -= FreeBsdDnsSource::CHECK_INTERVAL;
++    assert!(!source.changed(|| Err(std::io::ErrorKind::AddrNotAvailable.into())));
++    assert!(!source.changed(|| panic!("route failure must also be rate limited")));
++    source.checked -= FreeBsdDnsSource::CHECK_INTERVAL;
++    assert!(!source.changed(|| Ok(ip)));
++    source.checked -= FreeBsdDnsSource::CHECK_INTERVAL;
++    assert!(source.changed(|| Ok(IpAddr::V4(Ipv4Addr::new(192, 0, 2, 1)))));
++}
++
++#[cfg(target_os = "freebsd")]
++#[test]
++fn freebsd_route_probes_send_no_payload() {
++    for ip in [
++        IpAddr::V4(Ipv4Addr::LOCALHOST),
++        IpAddr::V6(Ipv6Addr::LOCALHOST),
++    ] {
++        let server = std::net::UdpSocket::bind((ip, 0)).unwrap();
++        server.set_nonblocking(true).unwrap();
++        let addr = server.local_addr().unwrap();
++        assert_eq!(FreeBsdDnsSource::probe(addr, 0).unwrap(), ip);
++        assert_eq!(
++            server.recv_from(&mut [0u8; 32]).unwrap_err().kind(),
++            std::io::ErrorKind::WouldBlock
++        );
++    }
++}
++
++#[cfg(target_os = "freebsd")]
++#[tokio::test]
++async fn freebsd_route_refresh_is_shared_and_drains_inflight_queries() {
++    // Use the normal executor and a local resolver. A stale recorded source
++    // simulates a PPPoE address changing, without touching the host routing table.
++    let upstream = tokio::net::UdpSocket::bind((Ipv4Addr::LOCALHOST, 0))
++        .await
++        .unwrap();
++    let target = upstream.local_addr().unwrap();
++    let mut runtime = ResidentDnsUdpRuntimeConfig::standalone();
++    runtime.attempt_timeout = Duration::from_secs(4);
++    runtime.actor_worker_threads = 1;
++    let metrics = test_metrics();
++    let executor = Arc::new(ResidentDnsUdpActorExecutor::new(
++        runtime.clone(),
++        Arc::clone(&metrics),
++    ));
++    let forwarder = Arc::new(ResidentDnsUdpForwarder {
++        owner_observation: ResidentDnsTransportOwnerObservation::new(
++            Arc::clone(&metrics),
++            std::mem::size_of::<ResidentDnsUdpForwarder>(),
++        ),
++        target,
++        mark: 0,
++        next_shard: std::sync::atomic::AtomicUsize::new(0),
++        executor: Arc::clone(&executor),
++        shards: vec![ResidentDnsUdpForwarderShard {
++            handle: AsyncMutex::new(None),
++            opened: std::sync::atomic::AtomicBool::new(false),
++            inflight: std::sync::atomic::AtomicUsize::new(0),
++        }],
++        runtime_config: runtime,
++    });
++    let first = forwarder.handle(0).await.unwrap();
++    {
++        let mut guard = forwarder.shards[0].handle.lock().await;
++        guard.as_mut().unwrap().source.checked -= FreeBsdDnsSource::CHECK_INTERVAL;
++    }
++    let steady = forwarder.handle(0).await.unwrap();
++    assert!(first.sender.same_channel(&steady.sender));
++    drop(steady);
++    let query = build_dns_query_packet(0x3301, "before.example", DNS_QTYPE_A).unwrap();
++    let pending = tokio::spawn(async move { first.exchange_once(&query).await });
++    let mut buf = [0u8; 1024];
++    let (n, old_peer) = time::timeout(Duration::from_secs(3), upstream.recv_from(&mut buf))
++        .await
++        .unwrap()
++        .unwrap();
++    let first_reply = dns_a_response_for_query(&buf[..n], [192, 0, 2, 1]);
++    {
++        let mut guard = forwarder.shards[0].handle.lock().await;
++        let source = &mut guard.as_mut().unwrap().source;
++        source.address = Some(IpAddr::V4(Ipv4Addr::new(192, 0, 2, 123)));
++        source.checked -= FreeBsdDnsSource::CHECK_INTERVAL;
++    }
++    let mut tasks = Vec::new();
++    for _ in 0..32 {
++        let other = Arc::clone(&forwarder);
++        tasks.push(tokio::spawn(async move { other.handle(0).await.unwrap() }));
++    }
++    let next = forwarder.handle(0).await.unwrap();
++    for task in tasks {
++        assert!(task.await.unwrap().sender.same_channel(&next.sender));
++    }
++    assert_eq!(next.source.address, Some(target.ip()));
++    let query = build_dns_query_packet(0x3302, "after.example", DNS_QTYPE_A).unwrap();
++    let fresh = tokio::spawn(async move { next.exchange_once(&query).await });
++    let (n, peer) = time::timeout(Duration::from_secs(3), upstream.recv_from(&mut buf))
++        .await
++        .unwrap()
++        .unwrap();
++    assert_ne!(peer, old_peer);
++    let second_reply = dns_a_response_for_query(&buf[..n], [192, 0, 2, 2]);
++    upstream.send_to(&second_reply, peer).await.unwrap();
++    upstream.send_to(&first_reply, old_peer).await.unwrap();
++    assert_eq!(
++        &fresh.await.unwrap().unwrap()[..2],
++        &0x3302_u16.to_be_bytes()
++    );
++    assert_eq!(
++        &pending.await.unwrap().unwrap()[..2],
++        &0x3301_u16.to_be_bytes()
++    );
++    drop(forwarder);
++    let report = executor
++        .shutdown(time::Instant::now() + RESIDENT_RUNTIME_RESOURCE_DRAIN_GRACE)
++        .await;
++    assert_eq!(report["status"], "pass");
++}
+diff --git a/crates/dae-resident-dataplane/src/host_routing_plan.rs b/crates/dae-resident-dataplane/src/host_routing_plan.rs
+index d5cfdf59..94b41267 100644
+--- a/crates/dae-resident-dataplane/src/host_routing_plan.rs
++++ b/crates/dae-resident-dataplane/src/host_routing_plan.rs
+@@ -66,6 +66,13 @@ pub fn build_resident_userspace_routing_matcher_with_geodata(
+ ) -> Result<dae_routing::RoutingMatcher, String> {
+     let plan = build_routing_plan_with_geodata_resolver(config, geodata)?;
+     let (domain_sets, lpm_sets, matches) = userspace_matcher_typed_sets(&plan)?;
+-    dae_routing::RoutingMatcher::from_shared_typed_sets(domain_sets, lpm_sets, matches)
+-        .map_err(|error| format!("build resident userspace routing matcher: {error}"))
++    let matcher = dae_routing::RoutingMatcher::from_shared_typed_sets(domain_sets, lpm_sets, matches)
++        .map_err(|error| format!("build resident userspace routing matcher: {error}"))?;
++    #[cfg(target_os = "freebsd")]
++    let matcher = {
++        let mut matcher = matcher;
++        matcher.freebsd_groups = outbound_groups(config)?;
++        matcher
++    };
++    Ok(matcher)
+ }
+diff --git a/crates/dae-resident-dataplane/src/probe/http_check.rs b/crates/dae-resident-dataplane/src/probe/http_check.rs
+index 429aa70d..b041faf1 100644
+--- a/crates/dae-resident-dataplane/src/probe/http_check.rs
++++ b/crates/dae-resident-dataplane/src/probe/http_check.rs
+@@ -206,5 +206,9 @@ pub(crate) fn resident_tcp_probe_status_ok(path: &str, status: u16) -> bool {
+     {
+         return status == expected;
+     }
++    #[cfg(target_os = "freebsd")]
++    if std::env::var_os("DAED_EGRESS_STRICT").as_deref() == Some(std::ffi::OsStr::new("1")) {
++        return (200..400).contains(&status);
++    }
+     (200..500).contains(&status)
+ }
+diff --git a/crates/dae-resident-dns/src/runtime/mod.rs b/crates/dae-resident-dns/src/runtime/mod.rs
+index 47d3a710..74d140cb 100644
+--- a/crates/dae-resident-dns/src/runtime/mod.rs
++++ b/crates/dae-resident-dns/src/runtime/mod.rs
+@@ -825,6 +825,14 @@ async fn handle_resident_dns_request_async(
+         Some(asis_transport),
+     )
+     .await?;
++    #[cfg(target_os = "freebsd")]
++    let response = {
++        let mut response = response;
++        if let Some(filter) = dae_routing::FILTER_A.get() {
++            filter(payload, &mut response);
++        }
++        response
++    };
+     if asis_transport == ResidentDnsAsisTransport::Udp {
+         return crate::udp_response::fit_udp_response(&request, response);
+     }
+diff --git a/crates/dae-routing/src/lib.rs b/crates/dae-routing/src/lib.rs
+index a37341d4..625381f3 100644
+--- a/crates/dae-routing/src/lib.rs
++++ b/crates/dae-routing/src/lib.rs
+@@ -1,3 +1,12 @@
++#[cfg(target_os = "freebsd")]
++pub type ForwardHook = fn(&Query, u8, &std::collections::BTreeMap<String, u8>) -> Option<u8>;
++#[cfg(target_os = "freebsd")]
++pub type AnswerHook = fn(&[u8], &mut Vec<u8>);
++#[cfg(target_os = "freebsd")]
++pub static FORWARD_EGRESS: std::sync::OnceLock<ForwardHook> = std::sync::OnceLock::new();
++#[cfg(target_os = "freebsd")]
++pub static FILTER_A: std::sync::OnceLock<AnswerHook> = std::sync::OnceLock::new();
++
+ pub mod domain;
+ pub mod error;
+ pub mod prefix;
+diff --git a/crates/dae-routing/src/userspace/matcher.rs b/crates/dae-routing/src/userspace/matcher.rs
+index 602182ab..aee2d7b3 100644
+--- a/crates/dae-routing/src/userspace/matcher.rs
++++ b/crates/dae-routing/src/userspace/matcher.rs
+@@ -43,6 +43,8 @@ impl RoutingMatcher {
+             .map(MatchSet::from_typed_set)
+             .collect::<Vec<_>>();
+         Ok(Self {
++            #[cfg(target_os = "freebsd")]
++            freebsd_groups: BTreeMap::new(),
+             lpm_sets,
+             domain_matcher,
+             matches,
+@@ -105,6 +107,43 @@ impl RoutingMatcher {
+             .map(|outcome| outcome.outbound)
+     }
+-
++
++    /// Apply the optional OPNsense override after first-match, only for
++    /// forwarded flows. DNS upstream selection and rule inspection stay raw.
++    pub fn match_forwarded(&self, query: &Query) -> Result<MatchOutcome, RoutingError> {
++        let hit = self.match_query_detail(query)?;
++        #[cfg(target_os = "freebsd")]
++        if !hit.must
++            && hit.mark == 0
++            && hit.outbound != OutboundIndex::BLOCK
++            && hit.outbound.value() <= OutboundIndex::USER_DEFINED_MAX.value()
++            && query.source.is_some()
++            && query.dest_port == 443
++            && query.dest.is_ipv4()
++            && let Some(check) = crate::FORWARD_EGRESS.get()
++            && let Some(next) = check(query, hit.outbound.value(), &self.freebsd_groups)
++        {
++            if next == OutboundIndex::DIRECT.value() {
++                return Ok(MatchOutcome {
++                    outbound: OutboundIndex::DIRECT,
++                    ..hit
++                });
++            }
++            // Rescuing cached CN addresses for a non-CN fallback is the only
++            // direct -> group transition. Verify it again in the live matcher.
++            if hit.outbound == OutboundIndex::DIRECT
++                && next >= OutboundIndex::USER_DEFINED_MIN.value()
++                && next <= OutboundIndex::USER_DEFINED_MAX.value()
++                && let Ok(other) = crate::prefix::without_china_route4(|| self.match_query_detail(query))
++                && other.outbound.value() == next
++                && other.mark == 0
++                && !other.must
++            {
++                return Ok(other);
++            }
++        }
++        Ok(hit)
++    }
++
+     pub fn match_query_detail(&self, query: &Query) -> Result<MatchOutcome, RoutingError> {
+         let mut domain_bitmap = Vec::new();
+         self.match_query_detail_into(query, &mut domain_bitmap)
+diff --git a/crates/dae-routing/src/userspace/model.rs b/crates/dae-routing/src/userspace/model.rs
+index a8370069..3308917d 100644
+--- a/crates/dae-routing/src/userspace/model.rs
++++ b/crates/dae-routing/src/userspace/model.rs
+@@ -89,6 +89,8 @@ pub struct MatchOutcome {
+-
++
+ #[derive(Clone, Debug)]
+ pub struct RoutingMatcher {
++    #[cfg(target_os = "freebsd")]
++    pub freebsd_groups: BTreeMap<String, u8>,
+     pub(super) lpm_sets: BTreeMap<u32, SharedIpPrefixSet>,
+     pub(super) domain_matcher: DomainMatcher,
+     pub(super) matches: Vec<MatchSet>,

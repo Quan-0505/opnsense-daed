@@ -1,8 +1,8 @@
 #!/bin/sh
 # Fail-Open Watchdog for Rust DAED on OPNsense
-# 1. 进程意外崩溃（OOM/Panic/SIGKILL）时 1 秒内清空 PF 锚点并销毁 daed0，确保全屋直连不断网
+# 1. 进程意外退出时，释放 daed 自己的 PF 规则，交还 OPNsense 原有策略
 # 2. 每 10 秒对 control.sock 执行 Liveness 假死探针：连续 2 次超时即判定进程死锁/假死，立即 Fail-Open 清 PF 并强杀重启
-# 3. 按指数退避自动拉起 daed，待就绪后自动恢复 PF 锚点，并每 10 秒自愈 PF 锚点一致性
+# 3. 指数退避拉起，约每 10 秒检测锚点是否为空，每 60 个周期核对完整策略
 
 set -u
 
@@ -44,11 +44,16 @@ load_env() {
 }
 
 clear_pf_only() {
-    if [ -x "$HELPER" ]; then
-        "$HELPER" clear-pf >/dev/null 2>&1 || /sbin/pfctl -a daed -F all >/dev/null 2>&1 || true
-    else
-        /sbin/pfctl -a daed -F all >/dev/null 2>&1 || true
+    local remaining
+    if [ -x "$HELPER" ] && "$HELPER" clear-pf >/dev/null 2>&1; then
+        return 0
     fi
+    if /sbin/pfctl -a daed -F all >/dev/null 2>&1 &&
+       remaining=$(/sbin/pfctl -a daed -sr 2>/dev/null) && [ -z "$remaining" ]; then
+        return 0
+    fi
+    log_msg "ALERT: PF release unverified; emergency cleanup required"
+    return 1
 }
 
 destroy_tun_after_exit() {
@@ -61,20 +66,35 @@ fail_open_clear_pf() {
 }
 
 sync_pf_consistency() {
-    local pf_rules
-    pf_rules=$(/sbin/pfctl -a daed -sr 2>/dev/null | wc -l | tr -d ' ')
-    if /sbin/ifconfig daed0 >/dev/null 2>&1; then
-        # 运行态：若 PF 锚点被外部防火墙重载清空，立即自动补刷
-        if [ "${pf_rules:-0}" -eq 0 ]; then
-            log_msg "detected empty PF anchor while daed0 is UP; self-healing via apply-pf"
-            [ -x "$HELPER" ] && "$HELPER" apply-pf >/dev/null 2>&1 || true
+    local rules
+    [ ! -f "$STOP_FLAG" ] || return 0
+    if ! rules=$(/sbin/pfctl -a daed -sr 2>/dev/null); then
+        log_msg "WARN: PF state unavailable"
+        return 1
+    fi
+    if /sbin/ifconfig daed0 2>/dev/null | grep -q 'flags=.*<.*UP,.*RUNNING'; then
+        # Full policy readback every 60 ticks. Never equate a nonempty anchor with a valid plan.
+        if [ -z "$rules" ] || { [ $((tick % 60)) -eq 0 ] && ! "$HELPER" verify-pf >/dev/null 2>&1; }; then
+            if [ ! -f "$STOP_FLAG" ] && "$HELPER" apply-pf >/dev/null 2>&1; then
+                log_msg "PF policy restored and verified"
+            else
+                log_msg "WARN: PF reconciliation failed; releasing local interception"
+                clear_pf_only
+            fi
         fi
-    else
-        # 待机态：绝不允许 PF 锚点残留导致黑洞
-        if [ "${pf_rules:-0}" -gt 0 ]; then
-            log_msg "detected stale PF anchor while daed0 is absent; clearing PF anchor"
-            fail_open_clear_pf
+        # A rejected source update must never clear a verified working policy.
+        if [ $((tick % 60)) -eq 0 ] && [ ! -f "$STOP_FLAG" ] &&
+           grep -q '^DAED_ROUTE_AUTO="1"$' "$ENVFILE" 2>/dev/null; then
+            "$HELPER" route-auto >/dev/null 2>&1 || log_msg "WARN: ChinaRoute update deferred; check synchronization status"
+            # The bounded probe uses its own nonblocking lock and never
+            # delays the liveness check or the PF reconciliation above.
+            if [ -f /usr/local/etc/daed/route-cache/domain-selection.enabled ]; then
+                "$HELPER" egress-auto </dev/null >/dev/null 2>&1 &
+            fi
         fi
+    elif [ -n "$rules" ]; then
+        log_msg "No usable TUN interface; releasing local interception"
+        clear_pf_only
     fi
 }
 
@@ -117,6 +137,12 @@ log_msg "started (pid=$$)"
 
 while [ ! -f "$STOP_FLAG" ]; do
     load_env
+    if [ "${DAED_BYPASS_MODE:-}" = "alias_cn" ] && ! "$HELPER" route-init >/dev/null 2>&1; then
+        clear_pf_only
+        log_msg "WARN: ChinaRoute startup snapshot unavailable; will retry"
+        sleep 5
+        continue
+    fi
     rm -f "$CTRL_SOCK"
     start_ts=$(date +%s)
 
@@ -129,10 +155,11 @@ while [ ! -f "$STOP_FLAG" ]; do
     echo "$CHILD_PID" > "$PIDFILE"
     log_msg "spawned daed child pid=$CHILD_PID listen=${DAED_LISTEN_ADDR}:${DAED_LISTEN_PORT}"
 
-    # 等待就绪后再加载 PF 锚点
-    "$DAED_BIN" wait-ready --control "$CTRL_SOCK" --timeout 20s >/dev/null 2>&1 || true
-    if kill -0 "$CHILD_PID" 2>/dev/null && /sbin/ifconfig daed0 >/dev/null 2>&1; then
-        [ -x "$HELPER" ] && "$HELPER" apply-pf >/dev/null 2>&1 || true
+    if "$DAED_BIN" wait-ready --control "$CTRL_SOCK" --timeout 20s >/dev/null 2>&1 &&
+       kill -0 "$CHILD_PID" 2>/dev/null && [ ! -f "$STOP_FLAG" ] && /sbin/ifconfig daed0 >/dev/null 2>&1; then
+        "$HELPER" apply-pf >/dev/null 2>&1 || log_msg "WARN: startup PF verification failed"
+    else
+        clear_pf_only
     fi
 
     tick=0
@@ -142,14 +169,14 @@ while [ ! -f "$STOP_FLAG" ]; do
         sleep 1
         tick=$((tick + 1))
         if [ $((tick % 10)) -eq 0 ]; then
-            sync_pf_consistency
             if check_liveness; then
+                sync_pf_consistency
                 hang_fails=0
             else
                 hang_fails=$((hang_fails + 1))
                 log_msg "WARN: daed pid=$CHILD_PID liveness probe timeout (${hang_fails}/2)"
                 if [ "$hang_fails" -ge 2 ]; then
-                    log_msg "ALERT: daed pid=$CHILD_PID failed 2 consecutive liveness probes (hung/deadlocked); Fail-Open PF cleared, force-restarting"
+                    log_msg "ALERT: daed pid=$CHILD_PID failed 2 consecutive liveness probes (hung/deadlocked); attempting local PF release before restart"
                     # 必须先清 PF 再 kill -9 释放 /dev/tun fd，避免 ifconfig daed0 destroy 在冻结进程持有 fd 时阻塞
                     clear_pf_only
                     kill -9 "$CHILD_PID" 2>/dev/null || true
@@ -177,7 +204,7 @@ while [ ! -f "$STOP_FLAG" ]; do
         backoff=2
     fi
     if [ "$hung_killed" -eq 0 ]; then
-        log_msg "ALERT: daed pid=$CHILD_PID exited unexpectedly (code=$exit_code, lived=${lived}s); Fail-Open PF cleared, restarting in ${backoff}s"
+        log_msg "ALERT: daed pid=$CHILD_PID exited unexpectedly (code=$exit_code, lived=${lived}s); local PF release attempted, restarting in ${backoff}s"
     fi
 
     # 退避等待期间可随时响应停止信号

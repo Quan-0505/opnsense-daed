@@ -18,3 +18,12 @@ __pycache__/
 *.pyc
 .DS_Store
 Thumbs.db
+
+# Local collaboration, lab configuration and private verification inputs
+/HANDOFF.md
+/.ai-handoff.lock
+/.local/
+*.local.json
+/verification/antt/snapshot.json
+/verification/antt/receipt.json
+/verification/antt/result*/

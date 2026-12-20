@@ -12,10 +12,15 @@ use serde_json::{Value, json};
 use tokio::sync::mpsc;
 
 pub mod arp_mac;
+mod events;
 pub mod l3_udp;
+mod metrics;
+pub mod chinaroute;
+mod egress;
 pub mod pf_direct;
 pub mod tcp_stack;
 pub mod tun_device;
+mod tun_io;
 
 pub use arp_mac::lookup_client_mac;
 pub use pf_direct::sync_pf_direct_table;
@@ -58,6 +63,7 @@ pub struct FreeBsdTunEngineHandle {
     stop: Arc<AtomicBool>,
     worker: Option<JoinHandle<()>>,
     tun_device: Option<FreeBsdTunDevice>,
+    counters: Arc<metrics::Counters>,
 }
 
 impl FreeBsdTunEngineHandle {
@@ -65,18 +71,18 @@ impl FreeBsdTunEngineHandle {
         if self.worker.is_none() && self.tun_device.is_none() {
             return;
         }
-        // 停机第一时间清空 OPNsense PF 锚点，确保客户端毫秒级回落原生直连不黑洞
+        // 只释放本插件的 PF 锚点，后续流量交回原有策略。
         clear_opnsense_pf_anchor();
         self.stop.store(true, Ordering::SeqCst);
         dae_resident_udp::clear_tun_udp_reply_sink();
         if let Ok(mut rx_slot) = FREEBSD_UDP_INGRESS_RX.lock() {
             *rx_slot = None;
         }
-        if let Ok(mut map) = FREEBSD_TCP_BRIDGE_MAP.lock() {
-            map.clear();
-        }
         if let Some(handle) = self.worker.take() {
             let _ = handle.join();
+        }
+        if let Ok(mut map) = FREEBSD_TCP_BRIDGE_MAP.lock() {
+            map.clear();
         }
         // worker 退出并释放克隆 fd 后，立即关闭主 tun fd 并执行 ifconfig daed0 destroy
         let _ = self.tun_device.take();
@@ -99,6 +105,7 @@ pub struct StartedFreeBsdTunListeners {
 
 pub fn start_freebsd_tun_engine(config: &Config) -> Result<StartedFreeBsdTunListeners, String> {
     stop_freebsd_tun_engine();
+    chinaroute::start()?;
 
     let tun_device = FreeBsdTunDevice::open_and_configure()?;
     let ifname = tun_device.ifname().to_owned();
@@ -116,13 +123,13 @@ pub fn start_freebsd_tun_engine(config: &Config) -> Result<StartedFreeBsdTunList
     let udp_socket = UdpSocket::bind("127.0.0.1:0")
         .map_err(|err| format!("bind FreeBSD UDP placeholder socket: {err}"))?;
 
-    let (udp_ingress_tx, udp_ingress_rx) = mpsc::channel::<UdpOriginalDstPacket>(2048);
+    let (tun_io, udp_ingress_rx, udp_sink, counters) =
+        tcp_stack::TunIo::new().map_err(|err| format!("FreeBSD TUN IO setup: {err}"))?;
     if let Ok(mut slot) = FREEBSD_UDP_INGRESS_RX.lock() {
         *slot = Some(udp_ingress_rx);
     }
 
-    let (udp_reply_tx, udp_reply_rx) = std::sync::mpsc::sync_channel::<Vec<u8>>(4096);
-    dae_resident_udp::register_tun_udp_reply_sink(tcp_stack::make_udp_reply_sink(udp_reply_tx));
+    dae_resident_udp::register_tun_udp_reply_sink(udp_sink);
 
     let pf_sync = sync_pf_direct_table(config);
 
@@ -131,14 +138,7 @@ pub fn start_freebsd_tun_engine(config: &Config) -> Result<StartedFreeBsdTunList
     let worker = std::thread::Builder::new()
         .name("daed-freebsd-tun".to_owned())
         .spawn(move || {
-            tcp_stack::run_tun_event_loop(
-                worker_fd,
-                mtu,
-                bridge_listen_addr,
-                udp_ingress_tx,
-                udp_reply_rx,
-                worker_stop,
-            );
+            tun_io.run(worker_fd, mtu, bridge_listen_addr, worker_stop);
         })
         .map_err(|err| format!("spawn FreeBSD TUN worker thread: {err}"))?;
 
@@ -149,6 +149,7 @@ pub fn start_freebsd_tun_engine(config: &Config) -> Result<StartedFreeBsdTunList
             stop,
             worker: Some(worker),
             tun_device: Some(tun_device),
+            counters,
         });
     }
 
@@ -184,18 +185,20 @@ pub fn take_udp_ingress_receiver() -> Option<mpsc::Receiver<UdpOriginalDstPacket
 }
 
 pub fn freebsd_tun_status_json() -> Value {
-    if let Ok(active) = ACTIVE_FREEBSD_TUN_HANDLE.lock() {
+    // A status request must not block a shutdown that is waiting on the PF helper.
+    if let Ok(active) = ACTIVE_FREEBSD_TUN_HANDLE.try_lock() {
         if let Some(h) = active.as_ref() {
+            let stopping = h.stop.load(Ordering::Acquire);
+            let finished = h.worker.as_ref().is_some_and(|t| t.is_finished());
             return json!({
                 "backend": "freebsd-tun-smoltcp",
                 "interface": h.ifname,
-                "bridgeListenAddr": h.bridge_listen_addr.to_string(),
-                "active": !h.stop.load(Ordering::Relaxed),
+                "active": !stopping && h.worker.is_some() && !finished,
+                "workerFailed": !stopping && finished,
+                "stats": h.counters.snapshot(),
             });
         }
+        return json!({"backend": "freebsd-tun-smoltcp", "active": false});
     }
-    json!({
-        "backend": "freebsd-tun-smoltcp",
-        "active": false,
-    })
+    json!({"backend": "freebsd-tun-smoltcp", "busy": true})
 }

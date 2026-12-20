@@ -1,0 +1,54 @@
+-- The Boolean valuation intentionally leaves GeoSite/GeoIP opaque. The
+-- concrete run can certify precedence for chosen abstract match outcomes.
+from Prim.Native.Nat use compare, Ordering, ℕ
+from std.Bool use Bool, true, false, not, ◌&&◌, ◌||◌
+from std.Logic use inl, inr, ◌⊎◌
+from std.Path use refl, ◌≡◌
+
+abbrev pub Winner : Type 0 → Type 0 → Type 0
+Winner prefix current = (¬ prefix) × current
+
+-- An earlier terminal match implied by the current filter leaves no winner.
+pub shadow : {earlier later : Type 0} → (later → earlier) → ¬ (Winner earlier later)
+shadow sub w = w.0 (sub w.1)
+
+-- Two disjoint residues cannot secretly leave any point unexamined.
+pub combined : {a b c : Type 0} → (c → a ⊎ b) → ¬ (Winner (a ⊎ b) c)
+combined sub w = shadow sub w
+
+pub residual : {a b c : Type 0} → Winner (a ⊎ b) c → Winner b (Winner a c)
+residual win = ((λ z. win.0 (inr z)), ((λ z. win.0 (inl z)), win.1))
+
+pub cover_again : {a b c : Type 0} → Winner b (Winner a c) → Winner (a ⊎ b) c
+cover_again win = (elim [ inl h ↦ win.1.0 h | inr h ↦ win.0 h ], win.1.1)
+
+-- Removing a conjunction from a rectangle leaves one strip per axis.
+pub strip : {p a b : Type 0} → (a ⊎ (¬ a)) → Winner (a × b) p →
+    (Winner a p) ⊎ (a × Winner b p)
+strip (inl ha) w = inr (ha, ((λ hb. w.0 (ha, hb)), w.1))
+strip (inr na) w = inl (na, w.1)
+
+pub restore_strip : {p a b : Type 0} → (Winner a p) ⊎ (a × Winner b p) →
+    Winner (a × b) p
+restore_strip (inl w) = ((λ pair. w.0 pair.0), w.1)
+restore_strip (inr w) = ((λ pair. w.1.0 pair.1), w.1.1)
+
+-- build() adds ((alias minus base) minus exceptions) to the base.
+-- The independent endpoint checker uses base OR (alias AND NOT exceptions).
+pub bypass : (base alias keep : Bool) →
+    (base || ((alias && not base) && not keep)) ≡ (base || (alias && not keep))
+bypass true a k = refl
+bypass false false k = refl
+bypass false true k = refl
+
+abbrev equal_tag : Ordering → Bool
+equal_tag Ordering.eq = true
+equal_tag Ordering.lt = false
+equal_tag Ordering.gt = false
+
+abbrev pub same_tag : ℕ → ℕ → Bool
+same_tag i j = equal_tag (compare i j)
+
+abbrev pub choose : Bool → ℕ → ℕ → ℕ
+choose true n rest = n
+choose false n rest = rest

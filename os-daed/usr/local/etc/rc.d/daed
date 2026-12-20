@@ -32,7 +32,7 @@ load_daed_env() {
         . "$envfile"
         set +a
     fi
-    : ${DAED_LISTEN_ADDR:="0.0.0.0"}
+    : ${DAED_LISTEN_ADDR:="127.0.0.1"}
     : ${DAED_LISTEN_PORT:="2023"}
     : ${DAED_TUN_MTU:="1500"}
     : ${DAED_PF_GEOIP_CN:="1"}
@@ -64,21 +64,25 @@ daed_start() {
         ready_json=$("$daed_bin" wait-ready --control /var/run/daed/control.sock --timeout 2s --json 2>/dev/null || true)
         if printf '%s' "$ready_json" | grep -q '"runtimeRunning":[[:space:]]*true'; then
             if [ -x "$helper" ]; then
-                "$helper" apply-pf >/dev/null 2>&1 || true
+                "$helper" apply-pf || return 1
             fi
-            echo "daed is already running (pid $(cat $daed_pidfile))."
+            [ -x "$helper" ] || return 1
+            echo "DAED_OK_STARTED"
             return 0
         fi
         # 进程处于待机态（用户在内部关过开关），先停服并置 running=1 再拉起核心
         daed_stop >/dev/null 2>&1 || true
     fi
     if [ -x "$helper" ]; then
+        if [ "${DAED_BYPASS_MODE:-}" = "alias_cn" ]; then
+            "$helper" route-init || return 1
+        fi
         "$helper" backup-db >/dev/null 2>&1 || true
-        "$helper" set-db-running 1 >/dev/null 2>&1 || true
+        "$helper" set-db-running 1 || return 1
     fi
     rm -f "$stop_flag" /var/run/daed/control.sock
     if [ -x "$watchdog" ]; then
-        /usr/sbin/daemon -f "$watchdog"
+        /usr/sbin/daemon -f "$watchdog" || return 1
     else
         /usr/sbin/daemon -f -p "$daed_pidfile" -o /var/log/daed/daed.log \
             "$daed_bin" run \
@@ -88,27 +92,21 @@ daed_start() {
             --control /var/run/daed/control.sock
     fi
 
-    # 等待就绪后再加载 PF 锚点，彻底避免启动期间客户端黑洞
-    local w=0
-    while [ $w -lt 20 ] && [ ! -S /var/run/daed/control.sock ]; do
-        sleep 0.25
-        w=$((w + 1))
-    done
-    "$daed_bin" wait-ready --control /var/run/daed/control.sock --timeout 20s >/dev/null 2>&1 || true
-    if [ -x "$helper" ]; then
-        "$helper" apply-pf || true
+    if ! "$daed_bin" wait-ready --control /var/run/daed/control.sock --timeout 20s >/dev/null 2>&1; then
+        [ ! -x "$helper" ] || "$helper" clear-pf
+        echo "DAED_START_NOT_READY" >&2
+        return 1
     fi
-    echo "daed started."
+    [ -x "$helper" ] && "$helper" apply-pf || return 1
+    echo "DAED_OK_STARTED"
 }
 
 daed_stop() {
     mkdir -p /var/run/daed
     touch "$stop_flag"
-    # 停服前先清 PF 锚点，1 秒无缝恢复原生直连不丢包
-    if [ -x "$helper" ]; then
-        "$helper" clear-pf >/dev/null 2>&1 || true
-    else
-        /sbin/pfctl -a daed -F all >/dev/null 2>&1 || true
+    # Preserve the system policy. Do not claim success until the final readback.
+    if ! "$helper" clear-pf >/dev/null 2>&1; then
+        /sbin/pfctl -a daed -F all >/dev/null 2>&1 || echo "PF_CLEAR_RETRY_REQUIRED" >&2
     fi
     # 先停看门狗防止其自动拉起
     if [ -f "$watchdog_pidfile" ]; then
@@ -117,7 +115,7 @@ daed_stop() {
         if [ -n "$wp" ] && kill -0 "$wp" 2>/dev/null; then
             kill "$wp" 2>/dev/null || true
             local j=0
-            while [ $j -lt 20 ] && kill -0 "$wp" 2>/dev/null; do
+            while [ $j -lt 50 ] && kill -0 "$wp" 2>/dev/null; do
                 sleep 0.2
                 j=$((j + 1))
             done
@@ -141,7 +139,12 @@ daed_stop() {
     fi
     rm -f "$daed_pidfile" "$watchdog_pidfile" "$stop_flag" /var/run/daed/control.sock
     /sbin/ifconfig daed0 destroy >/dev/null 2>&1 || true
-    echo "daed stopped."
+    "$helper" clear-pf || return 1
+    if /sbin/ifconfig daed0 >/dev/null 2>&1 || /bin/pgrep -f '^/usr/local/bin/daed run ' >/dev/null 2>&1; then
+        echo "DAED_STOP_UNVERIFIED" >&2
+        return 1
+    fi
+    echo "DAED_OK_STOPPED"
 }
 
 daed_reload() {
@@ -153,11 +156,9 @@ daed_reload() {
         daed_start
         return $?
     fi
-    "$daed_bin" reload --control /var/run/daed/control.sock --timeout 30s >/dev/null 2>&1 || true
-    if [ -x "$helper" ]; then
-        "$helper" apply-pf || true
-    fi
-    echo "daed reloaded."
+    "$daed_bin" reload --control /var/run/daed/control.sock --timeout 30s >/dev/null 2>&1 || return 1
+    [ -x "$helper" ] && "$helper" apply-pf || return 1
+    echo "DAED_OK_RELOADED"
 }
 
 daed_status() {

@@ -1,0 +1,114 @@
+-- DAED IPv4. All ranges are half-open and quantified over the naturals.
+-- A certificate combines the original leaves. No normalization is assumed.
+from Prim.Native.Nat use compare, max, min, suc, zero, ℕ, ◌<◌, ◌≤◌
+from native.Bridge use IsLe, le_by_compare
+from std.Logic use inl, inr, ◌⊎◌
+from std.Path use ◌≡◌
+
+abbrev pub Inside : ℕ → ℕ → ℕ → Type 0
+Inside lo hi x = (lo ≤ x) × (x < hi)
+
+pub record Region : Type 1 where
+  pub lo : ℕ
+  pub hi : ℕ
+  pub has : ℕ → Type 0
+  pub sound : (x : ℕ) → has x → Inside lo hi x
+  pub complete : (x : ℕ) → Inside lo hi x → has x
+
+abbrev pub leaf : ℕ → ℕ → Region
+leaf l r = record {
+  lo = l;
+  hi = r;
+  has = Inside l r;
+  sound = λ x p. p;
+  complete = λ x p. p;
+}
+
+split : (x k : ℕ) → (x < k) ⊎ (k ≤ x)
+split x zero = inr omega
+split zero (suc k) = inl omega
+split (suc x) (suc k) = elim (split x k) [ inl p ↦ inl omega | inr p ↦ inr omega ]
+
+pub join_sound : (a b : Region) → a.lo ≤ b.lo → (x : ℕ) →
+    (a.has x ⊎ b.has x) → Inside a.lo (max a.hi b.hi) x
+join_sound a b ordered x (inl p) = omega (a.sound x p)
+join_sound a b ordered x (inr p) = omega (b.sound x p)
+
+pub join_complete : (a b : Region) → b.lo ≤ a.hi → (x : ℕ) →
+    Inside a.lo (max a.hi b.hi) x → a.has x ⊎ b.has x
+join_complete a b touching x h = elim (split x a.hi) [
+    inl p ↦ inl (a.complete x omega)
+  | inr p ↦ inr (b.complete x omega)
+]
+
+-- Every ground join needs proofs of order and absence of a gap.
+abbrev pub join : (a b : Region) →
+    IsLe (compare a.lo b.lo) → IsLe (compare b.lo a.hi) → Region
+join a b ordered touching = record {
+  lo = a.lo;
+  hi = max a.hi b.hi;
+  has = λ x. a.has x ⊎ b.has x;
+  sound = join_sound a b (le_by_compare _ _ ordered);
+  complete = join_complete a b (le_by_compare _ _ touching);
+}
+
+-- An envelope can contain gaps. It keeps every nested and duplicate leaf
+-- without asserting that their union is itself contiguous.
+pub record Envelope : Type 1 where
+  pub low : ℕ
+  pub high : ℕ
+  pub contains : ℕ → Type 0
+  pub bound : (x : ℕ) → contains x → Inside low high x
+
+abbrev pub extra : ℕ → ℕ → Envelope
+extra l h = record {
+  low = l;
+  high = h;
+  contains = Inside l h;
+  bound = λ x p. p;
+}
+
+pub scatter_bound : (a b : Envelope) → (x : ℕ) →
+    (a.contains x ⊎ b.contains x) → Inside (min a.low b.low) (max a.high b.high) x
+scatter_bound a b x (inl p) = omega (a.bound x p)
+scatter_bound a b x (inr p) = omega (b.bound x p)
+
+abbrev pub scatter : Envelope → Envelope → Envelope
+scatter a b = record {
+  low = min a.low b.low;
+  high = max a.high b.high;
+  contains = λ x. a.contains x ⊎ b.contains x;
+  bound = scatter_bound a b;
+}
+
+pub keep_bound : (a : Region) (b : Envelope) → a.lo ≤ b.low → b.high ≤ a.hi → (x : ℕ) →
+    (a.has x ⊎ b.contains x) → Inside a.lo a.hi x
+keep_bound a b l h x (inl p) = a.sound x p
+keep_bound a b l h x (inr p) = omega (b.bound x p)
+
+abbrev pub keep : (a : Region) (b : Envelope) →
+    IsLe (compare a.lo b.low) → IsLe (compare b.high a.hi) → Region
+keep a b l h = record {
+  lo = a.lo;
+  hi = a.hi;
+  has = λ x. a.has x ⊎ b.contains x;
+  sound = keep_bound a b (le_by_compare _ _ l) (le_by_compare _ _ h);
+  complete = λ x p. inl (a.complete x p);
+}
+
+abbrev pub Same : Region → Region → Type 0
+Same a b = (x : ℕ) → (a.has x → b.has x) × (b.has x → a.has x)
+
+pub equivalent : (a b : Region) → a.lo ≡ b.lo → a.hi ≡ b.hi → Same a b
+equivalent a b low high x =
+    (λ p. b.complete x (omega (a.sound x p)), λ p. a.complete x (omega (b.sound x p)))
+
+-- The second combination is for arbitrary, even disjoint, runs.
+abbrev pub EqualSets : (ℕ → Type 0) → (ℕ → Type 0) → Type 0
+EqualSets a b = (x : ℕ) → (a x → b x) × (b x → a x)
+
+pub union_equal : {a b c d : ℕ → Type 0} → EqualSets a b → EqualSets c d →
+    EqualSets (λ x. a x ⊎ c x) (λ x. b x ⊎ d x)
+union_equal ab cd x = (
+  elim [ inl p ↦ inl ((ab x).0 p) | inr p ↦ inr ((cd x).0 p) ],
+  elim [ inl p ↦ inl ((ab x).1 p) | inr p ↦ inr ((cd x).1 p) ])
