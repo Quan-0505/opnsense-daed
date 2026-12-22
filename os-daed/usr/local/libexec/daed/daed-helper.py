@@ -22,6 +22,8 @@ from daed_policy import build_pf_anchor_lines, compile_plan as _compile_plan, li
 import daed_egress as egress
 import daed_chinaroute as china
 import daed_rule_audit as rule_audit
+import daed_upgrade as upgrade
+import daed_migrate as migrate
 
 ENV_FILE = Path("/usr/local/etc/daed/daed.env")
 PID_FILE = Path("/var/run/daed/daed.pid")
@@ -29,6 +31,7 @@ WATCHDOG_PID_FILE = Path("/var/run/daed/watchdog.pid")
 CTRL_SOCK = "/var/run/daed/control.sock"
 DB_FILE = Path("/usr/local/etc/daed/daed.db")
 BACKUP_DIR = Path("/usr/local/etc/daed/backups")
+PKG_BACKUP_DIR = BACKUP_DIR / "packages"
 PF_TABLE_FILE = Path("/var/run/daed/pf_direct.table")
 PF_ANCHOR_FILE = Path("/var/run/daed/pf.anchor")
 LOG_FILE = Path("/usr/local/etc/daed/logs/current.jsonl")
@@ -640,8 +643,27 @@ def identify_nic_hardware(phys_dev, pci_inv=None, sysctl_desc_fn=None):
 # Trial state lives under /var/run. The on-disk OPNsense model stays unchanged
 # until the administrator confirms a successfully verified candidate.
 TRIAL_FILE = PF_ANCHOR_FILE.with_name("scope-trial.json")
+UPGRADE_TRIAL_FILE = PF_ANCHOR_FILE.with_name("upgrade-trial.json")
 SCOPE_KEYS = ("scope_mode", "include_sources", "exclude_sources")
 TRIAL_SECONDS = 60
+
+
+def _upgrade_host():
+    from types import SimpleNamespace
+    return SimpleNamespace(
+        TRIAL_FILE=TRIAL_FILE,
+        UPGRADE_TRIAL_FILE=UPGRADE_TRIAL_FILE,
+        PKG_BACKUP_DIR=PKG_BACKUP_DIR,
+        helper_path=Path(__file__).resolve(),
+        run_cmd=run_cmd,
+        parse_env=parse_env,
+        pf_lock=pf_lock,
+        verify_active_plan=verify_active_plan,
+        backup_db=backup_db,
+        write_atomic=write_atomic,
+        read_pid_and_proc=read_pid_and_proc,
+        _ready=_ready,
+    )
 
 
 def _scope_values(env):
@@ -1346,7 +1368,7 @@ def read_watchdog_pid():
 
 
 def reconfigure():
-    if TRIAL_FILE.exists():
+    if TRIAL_FILE.exists() or UPGRADE_TRIAL_FILE.exists():
         print("SCOPE_TRIAL_PENDING")
         return 1
     enabled = parse_env().get("DAED_ENABLED") == "1"
@@ -1849,6 +1871,7 @@ def telemetry():
         "status": svc_status,
         "scope": scope,
         "trial_pending": TRIAL_FILE.exists(),
+        "upgrade_pending": UPGRADE_TRIAL_FILE.exists(),
         "enabled": env.get("DAED_ENABLED", "0") == "1",
         "listen_addr": env.get("DAED_LISTEN_ADDR", "127.0.0.1"),
         "listen_port": int(env.get("DAED_LISTEN_PORT", "2023") or 2023),
@@ -2021,6 +2044,9 @@ def diagnose():
     wd_pid = read_watchdog_pid()
     add("看门狗", "pass" if wd_pid else ("warn" if standby else "fail"),
         f"守护进程在线 · PID {wd_pid}" if wd_pid else "未检测到守护进程")
+    if CONFIG_XML.is_file():
+        ub_level, ub_detail, _ = migrate.check_unbound_coordination(CONFIG_XML, DB_FILE, env)
+        add("本机 Unbound 协同", ub_level, ub_detail)
     snaps = [p for p in BACKUP_DIR.glob("daed-*.db") if p.is_file() and p.stat().st_size]
     add("数据库热备", "pass" if snaps else "warn",
         f"现有 {len(snaps)} 份非空快照" if snaps else "尚无可见的非空快照")
@@ -2184,6 +2210,59 @@ def read_logs():
     return 0
 
 
+def upgrade_action(action, payload=""):
+    host = _upgrade_host()
+    if action == "expire-upgrade":
+        return upgrade.expire_daemon(host, payload)
+    try:
+        with contextlib.redirect_stdout(io.StringIO()):
+            if action == "status":
+                res = upgrade.status(host)
+            elif action == "trial":
+                pkg_path = payload
+                timeout_sec = upgrade.DEFAULT_UPGRADE_TIMEOUT
+                if payload and not payload.endswith(".pkg"):
+                    if not re.fullmatch(r"[A-Za-z0-9_-]{1,2048}", payload):
+                        raise ValueError("bad upgrade payload")
+                    obj = json.loads(base64.urlsafe_b64decode(payload + "=" * (-len(payload) % 4)))
+                    pkg_path = obj.get("pkg_path", "")
+                    timeout_sec = obj.get("timeout", upgrade.DEFAULT_UPGRADE_TIMEOUT)
+                res = upgrade.start_trial(host, pkg_path, timeout_sec=timeout_sec)
+            elif action == "confirm":
+                res = upgrade.confirm_trial(host, payload)
+            elif action == "revert":
+                res = upgrade.revert_or_rollback(host, payload)
+            else:
+                raise ValueError("unknown upgrade action")
+    except (ValueError, OSError, RuntimeError, KeyError, subprocess.SubprocessError) as exc:
+        res = {"status": "failed", "error": str(exc)}
+    print(json.dumps(res, ensure_ascii=False))
+    return 0
+
+
+def migrate_action(apply=False):
+    try:
+        env = parse_env()
+        lan_ifaces = [i["device"] for i in resolve_opnsense_interfaces(env.get("DAED_LAN_INTERFACES", "lan")) if i.get("device")]
+        wan_ifaces = [i["device"] for i in resolve_opnsense_interfaces("wan") if i.get("device") and i.get("device") != "wan"]
+        with contextlib.redirect_stdout(io.StringIO()):
+            res = migrate.migrate_sqlite_configs(
+                DB_FILE,
+                opnsense_lan_devs=lan_ifaces,
+                opnsense_wan_devs=(),
+                apply=apply,
+                backup_fn=lambda: backup_db(min_interval_sec=0),
+            )
+            if apply and res.get("applied") and read_pid_and_proc():
+                run_cmd(["/usr/local/etc/rc.d/daed", "onereload"], timeout=20)
+        res["lan_devices"] = lan_ifaces
+        res["wan_devices"] = wan_ifaces
+    except (ValueError, OSError, RuntimeError, sqlite3.Error) as exc:
+        res = {"status": "failed", "changed": False, "error": str(exc), "items": []}
+    print(json.dumps(res, ensure_ascii=False))
+    return 0
+
+
 def main():
     cmd = sys.argv[1] if len(sys.argv) > 1 else "telemetry"
     if cmd in ("egress-auto", "egress-refresh", "egress-dry"):
@@ -2195,6 +2274,12 @@ def main():
         sys.exit(route_action(cmd[6:]))
     if cmd in ("plan", "trial", "confirm", "revert", "expire-scope"):
         sys.exit(scope_action(cmd, sys.argv[2] if len(sys.argv) == 3 else ""))
+    if cmd == "expire-upgrade":
+        sys.exit(upgrade_action("expire-upgrade", sys.argv[2] if len(sys.argv) == 3 else ""))
+    if cmd in ("upgrade-status", "upgrade-trial", "upgrade-confirm", "upgrade-revert"):
+        sys.exit(upgrade_action(cmd[8:], sys.argv[2] if len(sys.argv) == 3 else ""))
+    if cmd in ("migrate-preview", "migrate-apply"):
+        sys.exit(migrate_action(apply=(cmd == "migrate-apply")))
     if cmd == "apply-pf":
         sys.exit(apply_pf())
     elif cmd == "check-pf":

@@ -171,4 +171,79 @@ class ServiceController extends ApiMutableServiceControllerBase
         }
         return ['entries' => []];
     }
+
+    public function upgradeStatusAction()
+    {
+        $backend = new Backend();
+        $raw = trim((string)$backend->configdRun('daed upgrade-status'));
+        $decoded = json_decode($raw, true);
+        return is_array($decoded) ? $decoded : ['status' => 'unknown', 'backups' => []];
+    }
+
+    public function upgradeTrialAction()
+    {
+        if (!$this->request->isPost()) {
+            return ['status' => 'failed'];
+        }
+        $pkgPath = $this->request->getPost('pkg_path');
+        $timeout = (int)($this->request->getPost('timeout') ?: 180);
+        if (!is_string($pkgPath) || strlen($pkgPath) < 6 || strlen($pkgPath) > 512 || !preg_match('/\.pkg$/D', $pkgPath)) {
+            return ['status' => 'failed', 'error' => 'invalid package path'];
+        }
+        $timeout = max(30, min($timeout, 900));
+        $param = rtrim(strtr(base64_encode(json_encode(['pkg_path' => $pkgPath, 'timeout' => $timeout])), '+/', '-_'), '=');
+        $backend = new Backend();
+        $raw = trim((string)$backend->configdpRun('daed upgrade-trial', [$param]));
+        $decoded = json_decode($raw, true);
+        return is_array($decoded) ? $decoded : ['status' => 'unverified'];
+    }
+
+    public function upgradeConfirmAction()
+    {
+        if (!$this->request->isPost()) {
+            return ['status' => 'failed'];
+        }
+        $id = $this->request->getPost('id');
+        if (!is_string($id) || !preg_match('/^[0-9a-f]{32}$/D', $id)) {
+            return ['status' => 'failed'];
+        }
+        $backend = new Backend();
+        $raw = trim((string)$backend->configdpRun('daed upgrade-confirm', [$id]));
+        $decoded = json_decode($raw, true);
+        return is_array($decoded) ? $decoded : ['status' => 'unverified'];
+    }
+
+    public function upgradeRevertAction()
+    {
+        if (!$this->request->isPost()) {
+            return ['status' => 'failed'];
+        }
+        $target = (string)($this->request->getPost('target') ?? '');
+        if ($target !== '' && !preg_match('/^(?:[0-9a-f]{32}|os-daed-[0-9A-Za-z._+,-]+\.pkg)$/D', $target)) {
+            return ['status' => 'failed'];
+        }
+        $backend = new Backend();
+        $raw = trim((string)$backend->configdpRun('daed upgrade-revert', [$target]));
+        $decoded = json_decode($raw, true);
+        return is_array($decoded) ? $decoded : ['status' => 'unverified'];
+    }
+
+    public function migratePreviewAction()
+    {
+        $backend = new Backend();
+        $raw = trim((string)$backend->configdRun('daed migrate-preview'));
+        $decoded = json_decode($raw, true);
+        return is_array($decoded) ? $decoded : ['status' => 'failed', 'items' => []];
+    }
+
+    public function migrateApplyAction()
+    {
+        if (!$this->request->isPost()) {
+            return ['status' => 'failed'];
+        }
+        $backend = new Backend();
+        $raw = trim((string)$backend->configdRun('daed migrate-apply'));
+        $decoded = json_decode($raw, true);
+        return is_array($decoded) ? $decoded : ['status' => 'failed', 'items' => []];
+    }
 }

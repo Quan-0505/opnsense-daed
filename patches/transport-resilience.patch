@@ -1,0 +1,715 @@
+diff --git a/crates/dae-resident-transport/src/h2_carrier_owner.rs b/crates/dae-resident-transport/src/h2_carrier_owner.rs
+index 267a903..854bf3c 100644
+--- a/crates/dae-resident-transport/src/h2_carrier_owner.rs
++++ b/crates/dae-resident-transport/src/h2_carrier_owner.rs
+@@ -349,17 +349,27 @@ impl H2CarrierLease {
+                 return Err(format!("{context} HTTP/2 carrier is not reusable: {error}"));
+             }
+             Err(_) => {
++                self.invalidate();
+                 return Err(format!("{context} HTTP/2 stream-capacity deadline elapsed"));
+             }
+         }
+         let remaining = deadline
+             .remaining_at(Instant::now())
+-            .ok_or_else(|| format!("{context} HTTP/2 stream-capacity deadline elapsed"))?;
++            .ok_or_else(|| {
++                self.invalidate();
++                format!("{context} HTTP/2 stream-capacity deadline elapsed")
++            })?;
+         let request_permit =
+             time::timeout(remaining, Arc::clone(&self.request_gate).acquire_owned())
+                 .await
+-                .map_err(|_| format!("{context} HTTP/2 stream-capacity deadline elapsed"))?
+-                .map_err(|_| format!("{context} HTTP/2 request gate is closed"))?;
++                .map_err(|_| {
++                    self.invalidate();
++                    format!("{context} HTTP/2 stream-capacity deadline elapsed")
++                })?
++                .map_err(|_| {
++                    self.invalidate();
++                    format!("{context} HTTP/2 request gate is closed")
++                })?;
+         let (response, send_stream) =
+             sender
+                 .send_request(request, end_of_stream)
+@@ -370,9 +380,12 @@ impl H2CarrierLease {
+         drop(request_permit);
+         Ok((
+             H2CarrierResponseFuture {
+-                _key_pin: self.key_pin.clone(),
++                key_pin: self.key_pin.clone(),
+                 response: Box::pin(response),
+                 pending_open: Some(pending_open),
++                owner: self.owner.clone(),
++                key: self.key,
++                instance_id: self.instance_id,
+             },
+             send_stream,
+         ))
+@@ -431,10 +444,26 @@ fn try_acquire_h2_pending_open(
+     })
+ }
+ 
++fn h2_carrier_response_error_retires_physical(error: &h2::Error) -> bool {
++    if error.is_io() || error.is_go_away() {
++        return true;
++    }
++    if !error.is_remote() && !error.is_reset() {
++        return true;
++    }
++    matches!(
++        error.reason(),
++        Some(h2::Reason::REFUSED_STREAM | h2::Reason::ENHANCE_YOUR_CALM)
++    )
++}
++
+ pub struct H2CarrierResponseFuture {
+-    _key_pin: OwnerKeyPin,
++    key_pin: OwnerKeyPin,
+     response: Pin<Box<h2::client::ResponseFuture>>,
+     pending_open: Option<H2PendingOpenPermit>,
++    owner: Weak<H2CarrierGenerationOwner>,
++    key: H2CarrierKey,
++    instance_id: u64,
+ }
+ 
+ impl std::future::Future for H2CarrierResponseFuture {
+@@ -442,8 +471,21 @@ impl std::future::Future for H2CarrierResponseFuture {
+ 
+     fn poll(mut self: Pin<&mut Self>, context: &mut Context<'_>) -> Poll<Self::Output> {
+         let result = self.response.as_mut().poll(context);
+-        if result.is_ready() {
++        if let Poll::Ready(ref outcome) = result {
+             self.pending_open.take();
++            if let Err(error) = outcome
++                && h2_carrier_response_error_retires_physical(error)
++                && let Some(owner) = self.owner.upgrade()
++            {
++                let key = self.key;
++                let instance_id = self.instance_id;
++                let runtime = owner.runtime.clone();
++                let key_pin = self.key_pin.clone();
++                runtime.spawn(async move {
++                    let _key_pin = key_pin;
++                    invalidate_h2_carrier(&owner, key, instance_id).await;
++                });
++            }
+         }
+         result
+     }
+@@ -1294,4 +1336,95 @@ mod tests {
+         server_task.abort();
+         let _ = server_task.await;
+     }
++
++    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
++    async fn stream_capacity_readiness_timeout_invalidates_stalled_carrier() {
++        let stop = dae_resident_core::ResidentStopSignal::shared();
++        let (handle, shutdown) = start_h2_carrier_generation_owner_on(
++            &tokio::runtime::Handle::current(),
++            fastrand::u64(..),
++            Arc::clone(&stop),
++            1,
++        )
++        .unwrap();
++        let owner = &handle.owner;
++        let (client_io, server_io) = tokio::io::duplex(64 * 1024);
++        let (hold_tx, hold_rx) = tokio::sync::oneshot::channel::<()>();
++        let server_task = tokio::spawn(async move {
++            let mut server = h2::server::Builder::new();
++            server.max_concurrent_streams(0);
++            let mut connection = server.handshake::<_, Bytes>(server_io).await.unwrap();
++            tokio::select! {
++                _ = hold_rx => {}
++                _ = connection.accept() => {}
++            }
++        });
++        let (sender, connection) = h2::client::handshake(client_io).await.unwrap();
++        let client_task = tokio::spawn(async move {
++            let _ = connection.await;
++        });
++        let key = H2CarrierKey {
++            generation: owner.generation,
++            digest: [7; 32],
++        };
++        let manager = Arc::new(H2CarrierManager::new(Arc::clone(&owner.quiescent)));
++        let pending_open_admission = Arc::new(tokio::sync::Semaphore::new(4));
++        let request_gate = Arc::new(tokio::sync::Semaphore::new(1));
++        {
++            let mut state = manager.state.lock().await;
++            state.instance_id = 11;
++            state.sender = Some(sender.clone());
++            state.pending_open_admission = Some(Arc::clone(&pending_open_admission));
++            state.request_gate = Some(Arc::clone(&request_gate));
++        }
++        owner.managers.lock().unwrap().insert(key, Arc::clone(&manager));
++        let lease = H2CarrierLease {
++            key_pin: manager.usage.pin(),
++            sender,
++            pending_open_admission,
++            request_gate,
++            key,
++            instance_id: 11,
++            tls_underlay: "test",
++            owner: Arc::downgrade(owner),
++            metrics: Arc::clone(&owner.metrics),
++        };
++        let make_req = |path: &str| {
++            http::Request::builder()
++                .method(http::Method::POST)
++                .version(http::Version::HTTP_2)
++                .uri(format!("https://h2.fixture.invalid/{path}"))
++                .body(())
++                .unwrap()
++        };
++        let held_gate = Arc::clone(&lease.request_gate).acquire_owned().await.unwrap();
++        let changed = manager.changed.notified();
++        tokio::pin!(changed);
++        changed.as_mut().enable();
++        let err = match lease
++            .open_request(
++                make_req("stalled"),
++                true,
++                AbsoluteDeadline::from_now(Instant::now(), std::time::Duration::from_millis(30)),
++                "stalled",
++            )
++            .await
++        {
++            Ok(_) => panic!("expected readiness timeout on stalled H2 carrier"),
++            Err(err) => err,
++        };
++        assert!(err.contains("HTTP/2 stream-capacity deadline elapsed"), "{err}");
++        time::timeout(std::time::Duration::from_secs(1), changed)
++            .await
++            .expect("carrier manager was not notified of timeout invalidation");
++        assert_eq!(owner.metrics.cumulative_invalidations.load(Ordering::Relaxed), 1);
++        assert!(manager.state.lock().await.sender.is_none());
++
++        drop(held_gate);
++        let _ = hold_tx.send(());
++        stop.store(true, Ordering::Release);
++        let _ = time::timeout(std::time::Duration::from_secs(1), shutdown).await;
++        client_task.abort();
++        server_task.abort();
++    }
+ }
+diff --git a/crates/dae-resident-transport/src/xhttp/client_io.rs b/crates/dae-resident-transport/src/xhttp/client_io.rs
+index 2ffbd1c..4be7eee 100644
+--- a/crates/dae-resident-transport/src/xhttp/client_io.rs
++++ b/crates/dae-resident-transport/src/xhttp/client_io.rs
+@@ -1,5 +1,5 @@
+ use super::h1::begin_xhttp_h1_packet_up_request;
+-use super::h2_transport::{begin_xhttp_h2_packet_up_request, replace_xhttp_h2_packet_up_client};
++use super::h2_transport::{begin_xhttp_h2_packet_up_request_with_xmux, replace_xhttp_h2_packet_up_client};
+ use super::h3_transport::{
+     begin_xhttp_h3_packet_up_request, note_xhttp_h3_stream_error, replace_xhttp_h3_packet_up_client,
+ };
+@@ -87,8 +87,21 @@ pub async fn begin_xhttp_packet_up_request(
+             .await
+         }
+         XhttpUploadClient::H2 {
+-            endpoint, sender, ..
+-        } => begin_xhttp_h2_packet_up_request(sender, endpoint, session_id, seq, payload).await,
++            endpoint,
++            sender,
++            xmux_request,
++            ..
++        } => {
++            begin_xhttp_h2_packet_up_request_with_xmux(
++                sender,
++                endpoint,
++                session_id,
++                seq,
++                payload,
++                xmux_request.as_ref(),
++            )
++            .await
++        }
+         XhttpUploadClient::H3 {
+             endpoint,
+             client,
+diff --git a/crates/dae-resident-transport/src/xhttp/h2_transport.rs b/crates/dae-resident-transport/src/xhttp/h2_transport.rs
+index 9f1377e..1dd23f8 100644
+--- a/crates/dae-resident-transport/src/xhttp/h2_transport.rs
++++ b/crates/dae-resident-transport/src/xhttp/h2_transport.rs
+@@ -176,6 +176,75 @@ async fn drive_xhttp_h2_connection<T>(
+     }
+ }
+ 
++fn xhttp_h2_error_retires_carrier(error: &h2::Error) -> bool {
++    if error.is_io() || error.is_go_away() {
++        return true;
++    }
++    if !error.is_remote() && !error.is_reset() {
++        return true;
++    }
++    matches!(
++        error.reason(),
++        Some(h2::Reason::REFUSED_STREAM | h2::Reason::ENHANCE_YOUR_CALM)
++    )
++}
++
++pub fn note_xhttp_h2_stream_error(
++    error: &h2::Error,
++    xmux_lease: Option<&XhttpXmuxClientLease>,
++) {
++    if xhttp_h2_error_retires_carrier(error)
++        && let Some(lease) = xmux_lease
++    {
++        lease.retire_physical();
++    }
++}
++
++fn note_xhttp_h2_request_error(
++    error: &h2::Error,
++    xmux_request: Option<&XhttpXmuxRequestHandle>,
++) {
++    if xhttp_h2_error_retires_carrier(error)
++        && let Some(request) = xmux_request
++    {
++        request.retire_physical();
++    }
++}
++
++pub async fn open_xhttp_h2_request(
++    sender: &mut h2::client::SendRequest<Bytes>,
++    request: http::Request<()>,
++    end_of_stream: bool,
++    xmux_lease: Option<&XhttpXmuxClientLease>,
++    timeout_error: &'static str,
++    error_context: &'static str,
++) -> Result<(h2::client::ResponseFuture, h2::SendStream<Bytes>), String> {
++    match time::timeout(
++        RESIDENT_CONNECT_TIMEOUT,
++        std::future::poll_fn(|cx| sender.poll_ready(cx)),
++    )
++    .await
++    {
++        Ok(Ok(())) => {}
++        Ok(Err(error)) => {
++            if let Some(lease) = xmux_lease {
++                lease.retire_physical();
++            }
++            return Err(format!("prepare {error_context}: {error}"));
++        }
++        Err(_) => {
++            if let Some(lease) = xmux_lease {
++                lease.retire_physical();
++            }
++            return Err(timeout_error.to_owned());
++        }
++    }
++    sender.send_request(request, end_of_stream).map_err(|error| {
++        note_xhttp_h2_stream_error(&error, xmux_lease);
++        format!("{error_context}: {error}")
++    })
++}
++
+ pub async fn open_xhttp_h2_download_stream(
+     sender: &mut h2::client::SendRequest<Bytes>,
+     endpoint: &ResidentXhttpEndpointPlan,
+@@ -189,20 +258,40 @@ pub async fn open_xhttp_h2_download_stream(
+         &xhttp_session_path_suffix(session_id, None),
+         false,
+     )?;
+-    let (response, _send_stream) = sender
+-        .send_request(request, true)
+-        .map_err(|err| format!("send xHTTP HTTP/2 download request headers: {err}"))?;
+-    Ok(xhttp_h2_response_body(response, "xHTTP HTTP/2 download"))
++    let (response, _send_stream) = open_xhttp_h2_request(
++        sender,
++        request,
++        true,
++        xmux_lease,
++        "xHTTP HTTP/2 download request readiness timeout",
++        "send xHTTP HTTP/2 download request headers",
++    )
++    .await?;
++    Ok(xhttp_h2_response_body_with_xmux(
++        response,
++        xmux_lease.map(XhttpXmuxClientLease::request_handle),
++        "xHTTP HTTP/2 download",
++    ))
+ }
+ 
++#[cfg(test)]
+ pub(super) fn xhttp_h2_response_body(
+     response: h2::client::ResponseFuture,
+     context: &'static str,
++) -> XhttpResponseBody<h2::RecvStream> {
++    xhttp_h2_response_body_with_xmux(response, None, context)
++}
++
++pub(super) fn xhttp_h2_response_body_with_xmux(
++    response: h2::client::ResponseFuture,
++    xmux_request: Option<XhttpXmuxRequestHandle>,
++    context: &'static str,
+ ) -> XhttpResponseBody<h2::RecvStream> {
+     XhttpResponseBody::pending(context, async move {
+-        let response = response
+-            .await
+-            .map_err(|err| format!("read {context} response headers: {err}"))?;
++        let response = response.await.map_err(|err| {
++            note_xhttp_h2_request_error(&err, xmux_request.as_ref());
++            format!("read {context} response headers: {err}")
++        })?;
+         if !response.status().is_success() {
+             return Err(format!("{context} response status {}", response.status()));
+         }
+@@ -217,26 +306,84 @@ pub async fn begin_xhttp_h2_packet_up_request(
+     seq: u64,
+     payload: Bytes,
+ ) -> Result<XhttpPacketUpCompletion, String> {
+-    time::timeout(
++    begin_xhttp_h2_packet_up_request_with_xmux(sender, endpoint, session_id, seq, payload, None)
++        .await
++}
++
++pub async fn begin_xhttp_h2_packet_up_request_with_xmux(
++    sender: &mut h2::client::SendRequest<Bytes>,
++    endpoint: &impl ResidentXhttpEndpointView,
++    session_id: &str,
++    seq: u64,
++    payload: Bytes,
++    xmux_request: Option<&XhttpXmuxRequestHandle>,
++) -> Result<XhttpPacketUpCompletion, String> {
++    begin_xhttp_h2_packet_up_request_with_timeout(
++        sender,
++        endpoint,
++        session_id,
++        seq,
++        payload,
+         RESIDENT_CONNECT_TIMEOUT,
+-        std::future::poll_fn(|cx| sender.poll_ready(cx)),
++        xmux_request,
+     )
+     .await
+-    .map_err(|_| "xHTTP HTTP/2 packet-up request readiness timeout".to_owned())?
+-    .map_err(|err| format!("prepare xHTTP HTTP/2 packet-up request: {err}"))?;
++}
++
++async fn begin_xhttp_h2_packet_up_request_with_timeout(
++    sender: &mut h2::client::SendRequest<Bytes>,
++    endpoint: &impl ResidentXhttpEndpointView,
++    session_id: &str,
++    seq: u64,
++    payload: Bytes,
++    io_timeout: Duration,
++    xmux_request: Option<&XhttpXmuxRequestHandle>,
++) -> Result<XhttpPacketUpCompletion, String> {
++    match time::timeout(io_timeout, std::future::poll_fn(|cx| sender.poll_ready(cx))).await {
++        Ok(Ok(())) => {}
++        Ok(Err(err)) => {
++            if let Some(request) = xmux_request {
++                request.retire_physical();
++            }
++            return Err(format!("prepare xHTTP HTTP/2 packet-up request: {err}"));
++        }
++        Err(_) => {
++            if let Some(request) = xmux_request {
++                request.retire_physical();
++            }
++            return Err("xHTTP HTTP/2 packet-up request readiness timeout".to_owned());
++        }
++    }
+     let (request, body) = xhttp_h2_packet_up_request(endpoint, session_id, seq, payload)?;
+     let end_stream = body.is_none();
+-    let (response, mut send_stream) = sender
+-        .send_request(request, end_stream)
+-        .map_err(|err| format!("send xHTTP HTTP/2 packet-up request headers: {err}"))?;
+-    if let Some(body) = body {
+-        send_h2_data_with_context(&mut send_stream, body, true, "xHTTP HTTP/2 packet-up").await?;
++    let (response, mut send_stream) = sender.send_request(request, end_stream).map_err(|err| {
++        note_xhttp_h2_request_error(&err, xmux_request);
++        format!("send xHTTP HTTP/2 packet-up request headers: {err}")
++    })?;
++    if let Some(body) = body
++        && let Err(err) =
++            send_h2_data_with_context(&mut send_stream, body, true, "xHTTP HTTP/2 packet-up").await
++    {
++        if let Some(request) = xmux_request {
++            request.retire_physical();
++        }
++        return Err(err);
+     }
++    let owned_xmux = xmux_request.cloned();
+     Ok(Box::pin(async move {
+-        let response = time::timeout(RESIDENT_CONNECT_TIMEOUT, response)
+-            .await
+-            .map_err(|_| "xHTTP HTTP/2 packet-up response headers timeout".to_owned())?
+-            .map_err(|err| format!("read xHTTP HTTP/2 packet-up response headers: {err}"))?;
++        let response = match time::timeout(io_timeout, response).await {
++            Ok(Ok(response)) => response,
++            Ok(Err(err)) => {
++                note_xhttp_h2_request_error(&err, owned_xmux.as_ref());
++                return Err(format!("read xHTTP HTTP/2 packet-up response headers: {err}"));
++            }
++            Err(_) => {
++                if let Some(request) = owned_xmux.as_ref() {
++                    request.retire_physical();
++                }
++                return Err("xHTTP HTTP/2 packet-up response headers timeout".to_owned());
++            }
++        };
+         if !response.status().is_success() {
+             return Err(format!(
+                 "xHTTP HTTP/2 packet-up response status {}",
+@@ -263,8 +410,13 @@ pub async fn replace_xhttp_h2_packet_up_client(
+     if let Some(task) = connection_task.take() {
+         task.abort();
+     }
+-    xmux_request.take();
+-    drop(xmux_lease.take());
++    if let Some(request) = xmux_request.take() {
++        request.retire_physical();
++    }
++    if let Some(lease) = xmux_lease.take() {
++        lease.retire_physical();
++        drop(lease);
++    }
+     let replacement = open_xhttp_h2_proxy_sender(binding, endpoint, mptcp).await?;
+     *sender = replacement.sender;
+     *connection_task = replacement.connection_task;
+diff --git a/crates/dae-resident-transport/src/xhttp/h2_transport/tests.rs b/crates/dae-resident-transport/src/xhttp/h2_transport/tests.rs
+index 43ec963..d61e50a 100644
+--- a/crates/dae-resident-transport/src/xhttp/h2_transport/tests.rs
++++ b/crates/dae-resident-transport/src/xhttp/h2_transport/tests.rs
+@@ -598,3 +598,99 @@ async fn delayed_h2_responses_do_not_serialize_packet_up_requests() {
+     server_task.await.unwrap();
+     connection_task.await.unwrap();
+ }
++
++
++#[tokio::test(flavor = "current_thread")]
++async fn packet_up_readiness_timeout_retires_xmux_physical_carrier() {
++    let (client_io, server_io) = tokio::io::duplex(64 * 1024);
++    let (hold_tx, hold_rx) = oneshot::channel::<()>();
++    let server_task = tokio::spawn(async move {
++        let mut builder = h2::server::Builder::new();
++        builder.max_concurrent_streams(0);
++        let mut server = builder.handshake::<_, Bytes>(server_io).await.unwrap();
++        tokio::select! {
++            _ = hold_rx => {}
++            _ = server.accept() => {}
++        }
++    });
++    let (mut sender, connection) = h2::client::handshake(client_io).await.unwrap();
++    let driver = tokio::spawn(async move {
++        let _ = connection.await;
++    });
++    let endpoint = packet_up_endpoint();
++    time::timeout(Duration::from_secs(1), async {
++        while sender.current_max_send_streams() != 0 {
++            tokio::task::yield_now().await;
++        }
++    })
++    .await
++    .expect("client did not observe peer max_concurrent_streams=0");
++    let occupy_req = xhttp_h2_request(http::Method::POST, &endpoint, "hold", true).unwrap();
++    let (_occupy_resp, _occupy_send) = sender.send_request(occupy_req, false).unwrap();
++
++    let (lease, _usage) = super::super::xmux::xhttp_xmux_test_lease(16);
++    let request_handle = lease.request_handle();
++    let err = match begin_xhttp_h2_packet_up_request_with_timeout(
++        &mut sender,
++        &endpoint,
++        "session",
++        1,
++        Bytes::from_static(b"stalled"),
++        Duration::from_millis(25),
++        Some(&request_handle),
++    )
++    .await
++    {
++        Ok(_) => panic!("expected readiness timeout when peer concurrent streams are exhausted"),
++        Err(err) => err,
++    };
++    assert!(
++        err.contains("packet-up request readiness timeout"),
++        "unexpected error: {err}"
++    );
++    assert!(
++        !request_handle.use_for_packet_up_post(),
++        "stalled xmux carrier must be retired immediately on readiness timeout"
++    );
++
++    let _ = hold_tx.send(());
++    driver.abort();
++    server_task.abort();
++}
++
++#[tokio::test(flavor = "current_thread")]
++async fn download_stream_connection_error_retires_xmux_physical_carrier() {
++    let (client_io, server_io) = tokio::io::duplex(64 * 1024);
++    let server_task = tokio::spawn(async move {
++        let connection = h2::server::handshake(server_io).await.unwrap();
++        drop(connection);
++    });
++    let (mut sender, connection) = h2::client::handshake(client_io).await.unwrap();
++    let driver = tokio::spawn(async move {
++        let _ = connection.await;
++    });
++    server_task.await.unwrap();
++    let _ = driver.await;
++
++    let (lease, _usage) = super::super::xmux::xhttp_xmux_test_lease(16);
++    let request_handle = lease.request_handle();
++    let err = match open_xhttp_h2_download_stream(
++        &mut sender,
++        &packet_up_endpoint(),
++        "session",
++        Some(&lease),
++    )
++    .await
++    {
++        Ok(_) => panic!("expected broken H2 connection to fail download stream open"),
++        Err(err) => err,
++    };
++    assert!(
++        err.contains("download request headers"),
++        "unexpected error: {err}"
++    );
++    assert!(
++        !request_handle.use_for_packet_up_post(),
++        "broken xmux carrier must be retired when stream open fails"
++    );
++}
+diff --git a/crates/dae-resident-transport/src/xhttp/parts/stream.rs b/crates/dae-resident-transport/src/xhttp/parts/stream.rs
+index 4aa462a..2e65941 100644
+--- a/crates/dae-resident-transport/src/xhttp/parts/stream.rs
++++ b/crates/dae-resident-transport/src/xhttp/parts/stream.rs
+@@ -4,7 +4,7 @@ use super::super::h1::{
+ };
+ use super::super::h2_transport::{
+     drain_xhttp_h2_response_body, open_xhttp_h2_download_stream, open_xhttp_h2_endpoint_sender,
+-    open_xhttp_h2_proxy_sender, xhttp_h2_response_body,
++    open_xhttp_h2_proxy_sender, open_xhttp_h2_request, xhttp_h2_response_body_with_xmux,
+ };
+ use super::super::h3_transport::{
+     note_xhttp_h3_stream_error, open_xhttp_h3_download_stream, open_xhttp_h3_endpoint_client,
+@@ -14,7 +14,7 @@ use super::super::request::{
+     new_xhttp_session_id_for, write_xhttp_h1_chunk, write_xhttp_h1_chunked_request_head,
+     xhttp_h2_request, xhttp_h3_request, xhttp_session_path_suffix,
+ };
+-use super::super::xmux::note_xhttp_xmux_request;
++use super::super::xmux::{XhttpXmuxClientLease, note_xhttp_xmux_request};
+ use super::super::*;
+ use super::xhttp_primary_tls_underlay_name;
+ 
+@@ -81,20 +81,36 @@ async fn open_xhttp_stream_one_parts(
+             let mut endpoint_sender = open_xhttp_h2_proxy_sender(binding, &endpoint, mptcp).await?;
+             note_xhttp_xmux_request(endpoint_sender.xmux_lease.as_ref());
+             let request = xhttp_h2_request(http::Method::POST, &endpoint, "", true)?;
+-            let (response, mut send_stream) = endpoint_sender
+-                .sender
+-                .send_request(request, false)
+-                .map_err(|err| {
+-                format!("send xHTTP HTTP/2 stream-one request headers: {err}")
+-            })?;
+-            send_h2_data_with_context(
++            let (response, mut send_stream) = open_xhttp_h2_request(
++                &mut endpoint_sender.sender,
++                request,
++                false,
++                endpoint_sender.xmux_lease.as_ref(),
++                "xHTTP HTTP/2 stream-one request readiness timeout",
++                "send xHTTP HTTP/2 stream-one request headers",
++            )
++            .await?;
++            if let Err(err) = send_h2_data_with_context(
+                 &mut send_stream,
+                 initial_payload,
+                 false,
+                 "xHTTP HTTP/2 stream-one",
+             )
+-            .await?;
+-            let recv = xhttp_h2_response_body(response, "xHTTP HTTP/2 stream-one");
++            .await
++            {
++                if let Some(lease) = endpoint_sender.xmux_lease.as_ref() {
++                    lease.retire_physical();
++                }
++                return Err(err);
++            }
++            let recv = xhttp_h2_response_body_with_xmux(
++                response,
++                endpoint_sender
++                    .xmux_lease
++                    .as_ref()
++                    .map(XhttpXmuxClientLease::request_handle),
++                "xHTTP HTTP/2 stream-one",
++            );
+             Ok(XhttpStreamParts {
+                 session_id: None,
+                 upload: XhttpStreamUploadClient::H2 {
+@@ -194,16 +210,28 @@ async fn open_xhttp_stream_up_parts(
+             &xhttp_session_path_suffix(&session_id, None),
+             true,
+         )?;
+-        let (response, mut send_stream) = upload_sender
+-            .send_request(request, false)
+-            .map_err(|err| format!("send xHTTP HTTP/2 stream-up request headers: {err}"))?;
+-        send_h2_data_with_context(
++        let (response, mut send_stream) = open_xhttp_h2_request(
++            &mut upload_sender,
++            request,
++            false,
++            endpoint_sender.xmux_lease.as_ref(),
++            "xHTTP HTTP/2 stream-up request readiness timeout",
++            "send xHTTP HTTP/2 stream-up request headers",
++        )
++        .await?;
++        if let Err(err) = send_h2_data_with_context(
+             &mut send_stream,
+             initial_payload,
+             false,
+             "xHTTP HTTP/2 stream-up",
+         )
+-        .await?;
++        .await
++        {
++            if let Some(lease) = endpoint_sender.xmux_lease.as_ref() {
++                lease.retire_physical();
++            }
++            return Err(err);
++        }
+         let upload_response_task = tokio::spawn(async move {
+             if let Ok(Ok(response)) = time::timeout(RESIDENT_CONNECT_TIMEOUT, response).await {
+                 let _ = drain_xhttp_h2_response_body(response.into_body()).await;
+@@ -353,18 +381,28 @@ async fn open_xhttp_stream_upload_client(
+                 &xhttp_session_path_suffix(session_id, None),
+                 true,
+             )?;
+-            let (response, mut send_stream) =
+-                endpoint_sender
+-                    .sender
+-                    .send_request(request, false)
+-                    .map_err(|err| format!("send xHTTP HTTP/2 stream-up request headers: {err}"))?;
+-            send_h2_data_with_context(
++            let (response, mut send_stream) = open_xhttp_h2_request(
++                &mut endpoint_sender.sender,
++                request,
++                false,
++                endpoint_sender.xmux_lease.as_ref(),
++                "xHTTP HTTP/2 stream-up request readiness timeout",
++                "send xHTTP HTTP/2 stream-up request headers",
++            )
++            .await?;
++            if let Err(err) = send_h2_data_with_context(
+                 &mut send_stream,
+                 initial_payload,
+                 false,
+                 "xHTTP HTTP/2 stream-up",
+             )
+-            .await?;
++            .await
++            {
++                if let Some(lease) = endpoint_sender.xmux_lease.as_ref() {
++                    lease.retire_physical();
++                }
++                return Err(err);
++            }
+             let upload_response_task = tokio::spawn(async move {
+                 if let Ok(Ok(response)) = time::timeout(RESIDENT_CONNECT_TIMEOUT, response).await {
+                     let _ = drain_xhttp_h2_response_body(response.into_body()).await;

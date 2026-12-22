@@ -1,9 +1,10 @@
 # os-daed — 原生 OPNsense (FreeBSD 15.1) Rust DAED 插件
 
-本插件把 Rust DAED 接入 OPNsense，透明接管由 PF 和 FreeBSD TUN 共同完成。下文以插件 **3.10.0**、OPNsense 26.7、FreeBSD 15.1 amd64 为验收环境。插件、Rust 核心与内嵌面板各自有版本号。OPNsense 页标题右侧的版本标识显示已安装核心的产品版本，例如 `v3.10.0`。它复用状态接口，升级或回退后随下一次刷新更新。读不到版本时隐藏，内嵌面板的版本单独计算。
+本插件把 Rust DAED 接入 OPNsense，透明接管由 PF 和 FreeBSD TUN 共同完成，既可作为**单机 OPNsense All-in-One 主路由透明网关**（平滑替代旁路 Linux `daed` 虚拟机），也可作为通用独立插件通过静态 `pkg` 软件源分发维护。下文以插件 **3.11.0**、OPNsense 26.7、FreeBSD 15.1 amd64 为验收环境。插件、Rust 核心与内嵌面板各自有版本号。OPNsense 页标题右侧的版本标识显示已安装核心的产品版本，例如 `v3.11.0`。它复用状态接口，升级或回退后随下一次刷新更新。读不到版本时隐藏，内嵌面板的版本单独计算。
 
-> **3.10.0 候选版**已打包，尚未安装。接手请先读[现场状态、已知问题与验收清单](STATUS.md)。构建与复测见[3.10.0 技术说明](docs/performance-3.10.0.md)，上轮回退原因见[3.9.0 实网结果](docs/performance-3.9.0.md#受保护试装与实网结果)。
+> **3.11.0** 新增内置 180 秒受保护热升级与一键回退、本机 Unbound DNS 环路检测、Linux `daed` 配置一键平滑迁移、出站 HTTP/2 & XHTTP 连接池弱网自愈、中/英双语自适应外层界面，以及跨平台静态 FreeBSD `pkg(8)` 软件源生成器。详见 [3.11.0 单机 All-in-One 演进与受保护升级指南](docs/all-in-one-and-upgrade-3.11.0.md) 与 [现场状态与验收清单](STATUS.md)。
 
+- [3.11.0 单机 All-in-One 迁移、受保护热升级、连接池自愈与静态 pkg 源指南](docs/all-in-one-and-upgrade-3.11.0.md)
 - [3.10.0 多核回包、窗口控制、时延分段和复测方法](docs/performance-3.10.0.md)
 - [3.9.0 的多路上传、共享连接和尾包试验](docs/performance-3.9.0.md)
 - [PF + TUN、cBPF 与 Netgraph 高负载实测](docs/datapath-bench-3.9.0.md)
@@ -63,7 +64,7 @@
 3. **服务 → Rust DAED**
    - 横向标签依次是「总览、日志、配置、DNS、路由、群组、节点、订阅、通用设置、体检与网卡」。下一行显示状态、常驻内存和所用旁路表的条目数。统一模式显示 IPv4 旁路前缀数。右侧依次是启动、停止、重载和独立打开。点击状态可直达体检。
    - 前八项沿用 DAED 3.2.0 应用和页面路由。内嵌时铺满 OPNsense 工作区，只保留上方的「总览」标签。查看路由与工具栏同排，宽度不足时自动换行。快捷入口和浏览器前进后退会同步顶部选中项。弹窗、表单、主题和保存均由原应用管理，切换到通用设置或体检会保留编辑现场。独立打开会进入当前业务页面，并保留原版侧栏或移动底栏。
-   - 「通用设置」管理接口、接管范围、排除、预览和限时试运行。「体检与网卡」提供实时采样、队列明细、网卡及 8 项检查。OPNsense 主题只作用于外层。
+   - 「通用设置」管理接口、接管范围、排除、预览、限时试运行及 **Linux `daed` 配置接口一键平滑迁移**。「体检与网卡」提供实时采样、队列明细、**180 秒受保护热升级与历史版本一键回退**、网卡及 **9 项检查**（含本机 Unbound DNS 转发环路协同检测）。外层界面支持**简体中文 / English 双语自动适配**。
    - 通过服务菜单进入，或收藏本站的独立入口 `/ui/daed?daed_standalone=1`。外层将接口设为本站的 `/daed-ui/api`，内层经同源 lighttpd 反代连接本机 DAED，默认后端只监听 `127.0.0.1:2023`。各端的账户和配置互相独立。
    - 升级前已打开的标签页，请先保存未提交的编辑，再普通刷新一次。导入 `.dae` 后可在同一页直接恢复 JSON。只需恢复备份时，直接选择「导入备份文件」即可。
    - 「总览 → 节点与订阅 → 延迟测试」和订阅页共用一个测速任务。测速时可取消，结束后显示完成时间、可用数、未连通数，并刷新排行。失败或没有可测节点时会提示原因。
@@ -76,8 +77,11 @@
 以下 3.10.0 安装示例用于隔离验证。在线环境请先阅读[受控升级和回退要求](docs/performance-3.10.0.md#升级与回退)，不要直接在在线网关运行刷新 WebGUI 和全局 PF 的常规安装脚本。
 
 ```sh
-# 安装或升级（自动刷新菜单、ACL、模板、WebGUI 与 PF 锚点）
-pkg add -f os-daed-3.10.0.pkg
+# 方式一：在线网关推荐使用内置 180 秒受保护热升级（免 WebGUI/全局 PF 重载，超时未确认自动回滚）
+# 可直接在「服务 → Rust DAED → 体检与网卡 → 受保护升级与版本回退」填入 /tmp/os-daed-3.11.0.pkg 试装
+
+# 方式二：隔离环境首次安装（自动注册菜单、ACL、模板、WebGUI 与 PF 锚点）
+pkg add -f os-daed-3.11.0.pkg
 
 # 查看已安装信息
 pkg info os-daed
@@ -99,8 +103,10 @@ python3 tests/console_browser.py
 python3 tests/console_import.py
 python3 tests/console_chinaroute.py
 python3 tests/console_latency.py
-# 4. 将另行编译、验证的 daed-freebsd-amd64 放在项目目录后打包。
+python3 tests/console_features.py
+# 4. 将另行编译、验证的 daed-freebsd-amd64 放在项目目录后打包，并生成静态 pkg(8) 软件源。
 python3 scripts/build-opnsense-pkg.py
+python3 scripts/build-pkg-repo.py os-daed-3.11.0.pkg --out dist/pkg-repo
 ```
 
 设置 `SOURCE_DATE_EPOCH` 可固定包内时间戳。默认版本来源为插件的 `opnsense/version/daed`。常规安装脚本会刷新 WebGUI 和防火墙。
@@ -115,13 +121,13 @@ python3 scripts/build-opnsense-pkg.py --skip-binary --skip-web --out os-daed-dry
 
 - `os-daed/`：OPNsense 原生 MVC 插件（菜单、ACL、模板、PF 钩子、rc.d、看门狗、newsyslog、lighttpd 反代与遥测助手）
 - `freebsd-tun/`：FreeBSD TUN + kqueue / poll 与 `smoltcp` + ARP MAC + PF `<daed_direct>` Rust 源码与单元测试
-- `patches/freebsd-port.patch` 包含 FreeBSD 移植。3.10.0 另需通过 `scripts/prepare-smoltcp.py` 准备独立的窗口补丁。
+- `patches/freebsd-port.patch` 包含 FreeBSD 移植；`patches/transport-resilience.patch` 提供跨国弱网下 HTTP/2 与 XHTTP `xmux` 出站连接池坏连接即时摘除与自愈。另需通过 `scripts/prepare-smoltcp.py` 准备独立的窗口补丁。
 - `tests/guest/queue/` 提供 FreeBSD 内核和 Linux 客户端两套隔离负载、逐字节校验及配对比较。
-- `scripts/build-opnsense-pkg.py`：跨平台标准 FreeBSD `.pkg` 打包工具
+- `scripts/build-opnsense-pkg.py` 与 `scripts/build-pkg-repo.py`：跨平台标准 FreeBSD `.pkg` 打包工具与静态 `pkg(8)` v2 软件源生成器
 - `scripts/install-opnsense.sh`：兼容式 tar 解压安装脚本
 - `patches/web-import-refresh.js` 在打包时修正连续导入后的刷新顺序。上游原始包和旧标签页需要的脚本保持完整。
 - `patches/web-latency-feedback.js` 显示测速进度、可用数、未连通数和完成时间。总览与订阅页共用任务，只有自定义节点时也可跨页取消。升级前已打开的页面请先保存编辑，再刷新一次。
-- `tests/console_browser.py`、`tests/console_import.py`、`tests/console_chinaroute.py`、`tests/console_latency.py` 和 `tests/test_console.py` 覆盖布局、弹窗、导入顺序、联动、测速和包内文件一致性。
+- `tests/console_browser.py`、`tests/console_import.py`、`tests/console_chinaroute.py`、`tests/console_latency.py`、`tests/console_features.py`、`tests/test_console.py` 和 `tests/test_upgrade_and_migrate.py` 覆盖布局、双语自适应、受保护升级/回退、Linux 配置迁移、Unbound 协同检测、弹窗、导入顺序、联动、测速和包内文件一致性。
 - `tests/freebsd_perf.rs` 使用本机数据报和 TCP 回环复验收发、半关闭、异常重置通知及其余连接的数据完整性
 - `tests/test_discovery.py` 覆盖动态域名发现、分批复测、受保护规则、共享地址和单独过期。FreeBSD 隔离联调与实测限制见[第四阶段验收](docs/egress-3.7.0.md)。
 - `tests/test_egress.py` 覆盖两路评分、连续复测、回退、缓存地址和来源范围。`scripts/check-egress-live.py --live` 在两台指定的受管设备上验证 MiniMax 新旧地址的实际 HTTPS 出口，运行前请阅读[测试范围和条件](docs/egress-3.6.0.md)。

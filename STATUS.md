@@ -1,6 +1,6 @@
-# OPNsense DAED 3.10.0 调试与验收
+# OPNsense DAED 3.11.0 演进适配与验收状态
 
-**2026-12-22 · 候选版 3.10.0（r7）已完成三项已知问题修复、1,248 轮正式队列配对（24/27）、全量单测、可复现重打包、独立根升级/回退演练及受保护实机试装。** 本文分开记录本轮实证与剩余待办。
+**2026-12-22 · 在 3.10.0（r7）实机稳定运行基线上，已完成 3.11.0 五大演进模块适配（排除 IPv6 双栈模块）：内置 180s 受保护热升级与一键回退、本机 Unbound DNS 环路协同检测 + Linux `daed` 配置无损迁移、HTTP/2 & XHTTP 出站连接池弱网自愈与上游 `rust-daed` 原生合流、外层中/英双语自适应（i18n），以及跨平台静态 FreeBSD `pkg(8)` v2 软件源生成器。** 详细指南见 [3.11.0 技术与运维文档](docs/all-in-one-and-upgrade-3.11.0.md)。
 
 ## 从新工作区开始
 
@@ -39,7 +39,8 @@
 - [x] **隔离回归与全量单测。** 本地 Python 单测 210/210、`tests/console_browser.py` 双主题 6 断点全过；隔离 FreeBSD 15.1 VM `tununit310r7b` 的 `freebsd_tun::` 41/41（含 `pf_direct`、`tcp_stack`、`tun_io`）与 UDP 大包单测全过。
 - [ ] **队列配对（当前 24/27）。** `qualify-r7` 1,248 轮：`wire` 14/15 通过（15 场景全加速，中位 -12.97%，`wire_cpu` +7.33% 达标，仅 360 轮中 1 轮 `mix-64x1` 残留 82 个 TUN 丢包，较 3.8.0 降 99.85%）；`vnet` 10/12 通过（`vnet_cpu` +34.56% 消融证实为同进程客户端全速发包内核态开销计入 `CLOCK_PROCESS_CPUTIME_ID`，`worker` 线程仅 +3.44%）。
 - [x] **重打包与独立根升级/回退演练。** 固定 `SOURCE_DATE_EPOCH=1797811200` 打包 `os-daed-3.10.0.pkg`（含 `index.volt` 侧边栏进入时标题栏防滚出复位修复，SHA-256 `96e21c8d...4f02c94`，核心 SHA-256 `48fcdfa1...8a8e9b76`），本地单测 210/210 全过；独立临时根完成 `3.8.0 → 3.10.0 → 3.8.0` 演练。
-- [x] **受保护实机试装。** 带 120s 自动回退守护试装 3.10.0 成功，热加载后 `anchor daed_direct` 稳定保持 35 条原生地址且根表为 0；已同步热更新 `index.volt` 修复默认进入时「`服务: Rust DAED v3.10.0`」被 OPNsense `default.volt` 滚到顶栏后方的问题；隔离命名空间实测出口保持原节点，Google/YouTube 204 正常；维护机保持走参照网关全程未切换。
+- [x] **受保护实机试装（3.10.0 基线）。** 带 120s 自动回退守护试装 3.10.0 成功，热加载后 `anchor daed_direct` 稳定保持 35 条原生地址且根表为 0；已同步热更新 `index.volt` 修复默认进入时「`服务: Rust DAED v3.10.0`」被 OPNsense `default.volt` 滚到顶栏后方的问题；隔离命名空间实测出口保持原节点，Google/YouTube 204 正常；维护机保持走参照网关全程未切换。
+- [x] **3.11.0 单机 All-in-One 与通用开源演进（除 IPv6 外全模块落地并完成受保护实机热升级）。** 完成 `daed_upgrade.py`（180s 受保护试装、独立 `upgrade.lock`、兼容原生 `pkg create` 归档与保留 `daed.db` 一键回退）、`daed_migrate.py`（本机 Unbound 转发环路检测与 Linux 网卡配置无损转换）、`patches/transport-resilience.patch`（H2 Carrier 与 XHTTP `xmux` 弱网超时/错误即时淘汰，并合流至上游 `rust-daed` `freebsd-opnsense-native` 分支 `551070ea`）、`index.volt` 中/英双语自适应与升级/迁移面板、`scripts/build-pkg-repo.py` 跨平台静态 `pkg(8)` v2 软件源生成器与 CI 集成。验收实证：FreeBSD 15.1 无外网隔离 KVM 虚拟机实测 `daed --version` 输出 `3.11.0`（`RC=0`）、`freebsd_tun::` **41/41** 与连接池自愈 **53/53**（1+11+41）全通过；本地 Python 单测 **216/216** 全通过；5 套 Playwright 浏览器回归测试（亮暗主题 × 多断点）全通过；固定 `SOURCE_DATE_EPOCH=1798012800` 重打包 `os-daed-3.11.0.pkg`（SHA-256 `ae0bd7d7...fbb14d6`，核心 `6576e9a6...7bcc99`）并已通过内置 180 秒受保护热升级完成实机平滑升级与留用确认（10/10 项体检全绿，含「本机 Unbound 协同」，自动归档 3.10.0 回滚包，管理机全程排除零中断）。
 - [ ] **同出口大样本实网复测（208+208+8 对）。** 需在不影响维护机生产路由前提下，待安排两侧网关走同一出口后再用 `tests/compare_windows.py` 补采 12 项大样本窗口对照。
 
 本仓库提供源码、移植补丁、测试和汇总文档。实机配置、凭据、私有采集记录、安装包和配套 Web 资源留在各自的受保护环境中。

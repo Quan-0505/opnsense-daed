@@ -2,15 +2,15 @@
 # Prepare sources only. Work in a new directory and never edit the caller's checkout.
 set -eu
 if [ "$#" -lt 1 ] || [ "$#" -gt 2 ]; then
-    echo "Usage: sh scripts/prepare-core.sh NEW_DIRECTORY [3.10.0|3.8.0]" >&2
+    echo "Usage: sh scripts/prepare-core.sh NEW_DIRECTORY [3.11.0|3.10.0|3.8.0]" >&2
     exit 2
 fi
 
 target=$1
-version=${2:-3.10.0}
+version=${2:-3.11.0}
 case "$version" in
-    3.10.0|3.8.0) ;;
-    *) echo 'Expected 3.10.0 or 3.8.0' >&2; exit 2 ;;
+    3.11.0|3.10.0|3.8.0) ;;
+    *) echo 'Expected 3.11.0, 3.10.0 or 3.8.0' >&2; exit 2 ;;
 esac
 case "$target" in
     ""|-*) echo 'Supply a new directory path' >&2; exit 2 ;;
@@ -47,6 +47,10 @@ dst=crates/dae-resident-dataplane/src/freebsd_tun
 mkdir "$dst"
 cp "$plugin"/freebsd-tun/*.rs "$dst/"
 git add -- "$dst"
+
+if [ "$version" = 3.11.0 ]; then
+    apply_patch_file "$plugin/patches/transport-resilience.patch"
+fi
 
 if [ "$version" = 3.8.0 ]; then
     apply_patch_file "$plugin/tests/guest/queue/baseline-3.8.0.patch"

@@ -132,7 +132,7 @@
         min-height: var(--daed-page, 0px);
         container: native-pane / inline-size;
     }
-    #pane-general > #ds-panel, #pane-diagnose > section { margin: 0; }
+    #pane-general > section, #pane-diagnose > section { margin: 0; }
     #pane-general .daed-settings, #pane-diagnose > section:last-child {
         flex: 1 0 auto;
         min-width: 0;
@@ -344,14 +344,14 @@
             font-size: 13px;
         }
     }
-    #ds-panel, #dp-panel, #pane-diagnose .daed-report {
+    #ds-panel, #dm-panel, #dp-panel, #pane-diagnose .daed-report {
         --ds-ink: #203143; --ds-muted: #5a6979; --ds-paper: #fff; --ds-back: #f1f4f8;
         --ds-rule: #dfe5ec; --ds-active: #ae420e; --ds-good: #11745b; --ds-error: #ac3426;
         --ds-light: #ecf8f2; --ds-info: #fff3e6; --ds-shadow: rgba(22,39,60,.08);
         padding: 18px 22px; margin: 0 0 18px; border-radius: 13px; background: var(--ds-paper);
         color: var(--ds-ink); border: 1px solid var(--ds-rule); font-size: 14px; line-height: 1.5;
     }
-    #ds-panel.ds-dark, #dp-panel.ds-dark, #pane-diagnose.ds-dark .daed-report {
+    #ds-panel.ds-dark, #dm-panel.ds-dark, #dp-panel.ds-dark, #pane-diagnose.ds-dark .daed-report {
         --ds-ink: #edf4fa; --ds-muted: #b3bfce; --ds-paper: #242b34; --ds-back: #171d25;
         --ds-rule: #414c59; --ds-active: #ffad79; --ds-good: #77dfba; --ds-error: #ff9c8f;
         --ds-light: #15392f; --ds-info: #44301e; --ds-shadow: rgba(0,0,0,.25);
@@ -611,6 +611,41 @@
         #dr-panel .dr-stats div { padding:10px; }
         #dr-panel .dr-stats b { font-size:19px; }
     }
+    #dm-panel[hidden], #du-panel [hidden] { display:none!important; }
+    #dm-panel .dm-head, #du-panel .du-head, #du-panel .du-actions, #dm-panel .dm-actions {
+        display:flex; align-items:center; justify-content:space-between; flex-wrap:wrap; gap:10px;
+    }
+    #dm-panel h3, #du-panel h3 { margin:0; font-size:17px; font-weight:600; color:inherit; }
+    #dm-panel .dm-note, #du-panel .du-note { font-size:12px; color:var(--ds-muted); line-height:1.55; overflow-wrap:anywhere; }
+    #dm-panel .dm-body, #du-panel .du-status {
+        margin-top:10px; padding:11px 13px; border-radius:8px; background:var(--ds-back);
+        font-size:13px; line-height:1.6; overflow-wrap:anywhere;
+    }
+    #dm-panel .dm-body.dm-warn, #du-panel .du-status.du-warn { background:var(--ds-info); color:var(--ds-active); }
+    #dm-panel .dm-body.dm-ok, #du-panel .du-status.du-ok { background:var(--ds-light); color:var(--ds-good); }
+    #du-panel .du-status.du-err { color:var(--ds-error); }
+    #du-panel { container-type:inline-size; }
+    #du-panel .du-badge, #dm-panel .dm-badge {
+        padding:3px 9px; border-radius:7px; font-size:12px; font-weight:500;
+        background:var(--ds-back); color:var(--ds-muted);
+    }
+    #du-panel .du-badge.du-good, #dm-panel .dm-badge.dm-good { background:var(--ds-light); color:var(--ds-good); }
+    #du-panel .du-badge.du-warn, #dm-panel .dm-badge.dm-warn { background:var(--ds-info); color:var(--ds-active); }
+    #du-panel .du-form {
+        display:flex; flex-wrap:wrap; gap:10px; align-items:center; margin-top:12px;
+    }
+    #du-panel #du-pkg-path {
+        flex:1 1 240px; min-width:0; max-width:100%; height:36px; padding:6px 10px;
+        border:1px solid var(--ds-rule); border-radius:7px; background:var(--ds-paper); color:var(--ds-ink);
+    }
+    #du-panel .btn, #dm-panel .btn { border-radius:7px; min-height:36px; }
+    #du-panel .btn-primary, #dm-panel .btn-primary { background:#b5420b; border-color:#b5420b; color:#fff; }
+    @container (max-width:540px) {
+        #du-panel .du-form { flex-direction:column; align-items:stretch; }
+        #du-panel #du-pkg-path { flex:none; width:100%; }
+        #du-panel .du-actions { width:100%; display:grid; grid-template-columns:minmax(0,1fr); gap:8px; }
+        #du-panel .du-actions .btn, #dm-panel .dm-actions .btn { width:100%; min-height:40px; white-space:normal; }
+    }
 </style>
 
 <div id="daed-root">
@@ -692,6 +727,23 @@
                     <div class="ds-actions">
                         <button type="button" class="btn btn-default" id="ds-cancel" hidden>立即恢复</button>
                         <button type="button" class="btn btn-primary" id="ds-run" disabled>预检并试运行</button>
+                    </div>
+                </div>
+            </section>
+            <section class="ds-panel" id="dm-panel" aria-labelledby="dm-title" hidden>
+                <div class="dm-head">
+                    <div>
+                        <div class="dm-note" id="dm-sub">Linux daed → OPNsense FreeBSD TUN</div>
+                        <h3 id="dm-title">配置接口平滑迁移</h3>
+                    </div>
+                    <span class="dm-badge" id="dm-badge">待检测</span>
+                </div>
+                <div class="dm-body" id="dm-summary" role="status" aria-live="polite">正在检查当前配置中的 Linux 网卡残留…</div>
+                <div class="dm-actions" style="margin-top:12px;">
+                    <span class="dm-note" id="dm-hint">仅替换 global 接口字段，节点、订阅、DNS 与路由规则完全不变，变更前自动备份数据库。</span>
+                    <div style="display:flex;flex-wrap:wrap;gap:8px;">
+                        <button type="button" class="btn btn-primary" id="dm-apply" hidden>一键适配 OPNsense 接口</button>
+                        <button type="button" class="btn btn-default" id="dm-dismiss">收起</button>
                     </div>
                 </div>
             </section>
@@ -798,8 +850,9 @@
                         <tr>
                             <td></td>
                             <td><div class="daed-save">
-                                <button type="button" class="btn btn-primary" id="btn-save-apply"><i class="fa fa-save"></i> 保存通用设置</button>
-                                <button type="button" class="btn btn-default" id="btn-reload-cfg"><i class="fa fa-undo"></i> 重置</button>
+                                <button type="button" class="btn btn-primary" id="btn-save-apply"><i class="fa fa-save"></i> <span id="lbl-save-apply">保存通用设置</span></button>
+                                <button type="button" class="btn btn-default" id="btn-reload-cfg"><i class="fa fa-undo"></i> <span id="lbl-reload-cfg">重置</span></button>
+                                <button type="button" class="btn btn-default" id="btn-check-migrate"><i class="fa fa-exchange"></i> <span id="lbl-check-migrate">检测 Linux 配置迁移</span></button>
                                 <span id="save-status-msg" style="font-size:12px;"></span>
                             </div>
                             </td>
@@ -908,6 +961,25 @@
                     </div>
                 </div>
             </section>
+            <section class="daed-report" id="du-panel" aria-labelledby="du-title">
+                <div class="du-head">
+                    <div>
+                        <h3 id="du-title">受保护升级与版本回退</h3>
+                        <span class="du-note" id="du-lead">试装前自动归档原包与数据库，超时未确认或核心就绪失败自动秒级回滚。</span>
+                    </div>
+                    <span class="du-badge" id="du-badge">就绪</span>
+                </div>
+                <div class="du-status" id="du-msg" role="status" aria-live="polite">支持离线 .pkg 预检试装（180 秒确认窗口），回退时完整保留当前 daed.db 配置。</div>
+                <div class="du-form">
+                    <input type="text" id="du-pkg-path" class="daed-mono" autocomplete="off"
+                           aria-label="离线安装包路径" placeholder="/tmp/os-daed-3.11.0.pkg">
+                    <div class="du-actions">
+                        <button type="button" class="btn btn-primary" id="du-start">预检并试装 (180s)</button>
+                        <button type="button" class="btn btn-default" id="du-revert" disabled>回退上一版本</button>
+                        <button type="button" class="btn btn-default" id="du-refresh">刷新</button>
+                    </div>
+                </div>
+            </section>
             <section class="daed-report" aria-labelledby="diag-heading">
                 <div style="display:flex;align-items:center;justify-content:space-between;margin-bottom:.75em;flex-wrap:wrap;gap:8px;">
                     <h3 id="diag-heading">服务与网络<span> · 8 项体检</span></h3>
@@ -949,6 +1021,24 @@
     var hostTabs = Array.from(document.querySelectorAll("#daed-root [data-daed-tab]"));
     var availableIfaces = [];
     var selectedIfaces = new Set(['lan']);
+
+    function detectHostEnglish() {
+        if (typeof window.daedHostLang === 'string' && window.daedHostLang.trim()) {
+            return !/^zh/i.test(window.daedHostLang.trim());
+        }
+        var htmlLang = (document.documentElement.getAttribute('lang') || '').trim();
+        if (htmlLang) return !/^zh/i.test(htmlLang);
+        var h1 = document.querySelector('.page-content-head h1');
+        if (h1 && h1.textContent && !/[\u4e00-\u9fff]/.test(h1.textContent) && /[A-Za-z]/.test(h1.textContent)) {
+            var menu = document.getElementById('mainmenu');
+            if (menu && /\b(Lobby|Services|Firewall)\b/.test(menu.textContent) && !/[\u4e00-\u9fff]/.test(menu.textContent)) return true;
+            if (/^Services\s*:/i.test(h1.textContent.trim())) return true;
+        }
+        return false;
+    }
+    var hostEn = detectHostEnglish();
+    function T(zh, en) { return hostEn ? en : zh; }
+    function localeTag() { return hostEn ? 'en-US' : 'zh-CN'; }
 
     function esc(s) {
         var decoded = String(s || '')
@@ -1264,6 +1354,7 @@
         if (!appKeys.includes(tabKey)) {
             showTab(tabKey);
             if (tabKey === 'diagnose') runDiagnostics();
+            if (tabKey === 'general') loadMigratePreview(false);
             return;
         }
         var win = connected && appWindow();
@@ -1286,7 +1377,7 @@
         var modal = win.document.querySelector('[role="dialog"][data-state="open"],[role="alertdialog"][data-state="open"]');
         if (modal) {
             showTab(route.key);
-            showToast('请先完成或关闭当前窗口，再切换页面。');
+            showToast(T('请先完成或关闭当前窗口，再切换页面。', 'Finish or close the open dialog before switching tabs.'));
             consoleFrame.focus({preventScroll:true});
             return;
         }
@@ -1847,7 +1938,7 @@
     function renderIfaceSelector() {
         var box = document.getElementById('iface-selector');
         if (!availableIfaces.length) {
-            box.innerHTML = '<span class="text-muted">未检测到可用 LAN 接口</span>';
+            box.innerHTML = '<span class="text-muted">' + esc(T('未检测到可用 LAN 接口', 'No eligible LAN interfaces detected')) + '</span>';
             return;
         }
         box.innerHTML = availableIfaces.map(function(it) {
@@ -1866,9 +1957,13 @@
 
     var ds = function(id) { return document.getElementById(id); };
     var scopeLabels = {observe:'仅观察', selected:'指定设备', lan:'全部 LAN'};
+    function scopeText(mode) {
+        return hostEn ? ({observe:'Observe Only', selected:'Selected Hosts', lan:'All LAN'}[mode] || '') : (scopeLabels[mode] || '');
+    }
     var scopeMode = 'observe', scopeBaseline = null, scopeTicket = '', scopeBusy = false;
     var scopeTimer = null, scopeTick = null, scopeEpoch = 0, planValid = false, settingsReady = false;
     var lastTelemetry = null, generalDirty = false, serviceBusy = false;
+    var upgradeBusy = false, upgradeTicket = '', upgradeTick = null, lastUpgrade = null, migrateBusy = false;
     var scopeButtons = Array.from(document.querySelectorAll('#ds-panel [data-scope]'));
 
     function normalizedList(v) {
@@ -1887,19 +1982,19 @@
     }
     var routeBusy = false;
     function routeNumber(value) {
-        return Number.isSafeInteger(value) && value>=0 ? value.toLocaleString('zh-CN') : '—';
+        return Number.isSafeInteger(value) && value>=0 ? value.toLocaleString(localeTag()) : '—';
     }
     function routeTime(value) {
-        return value>0 ? new Date(value*1000).toLocaleString('zh-CN',{hour12:false}) : '—';
+        return value>0 ? new Date(value*1000).toLocaleString(localeTag(),{hour12:false}) : '—';
     }
     function routeOptions() {
         var mode=ds('f-bypass-mode').value;
         ds('dr-options').hidden=!['alias_cn','hybrid_cn'].includes(mode);
         ds('dr-help').textContent=({
-            geoip_cn:'使用内置 GeoIP，私网和大陆地址沿用系统策略。',
-            alias_cn:'防火墙和 DAED 统一用 ChinaRoute 判断国内 IPv4。GeoSite 负责域名，GeoIP 保留私网、Telegram 和 IPv6 等规则。',
-            hybrid_cn:'合并内置直连表与 ChinaRoute 的 IPv4 地址。新增旁路由防火墙后续规则处理。',
-            private_only:'保留私网、本机和自定义直连，其他受管连接交给 DAED。'
+            geoip_cn:T('使用内置 GeoIP，私网和大陆地址沿用系统策略。','Built-in GeoIP: private and CN destinations follow existing firewall rules.'),
+            alias_cn:T('防火墙和 DAED 统一用 ChinaRoute 判断国内 IPv4。GeoSite 负责域名，GeoIP 保留私网、Telegram 和 IPv6 等规则。','PF and DAED share ChinaRoute for CN IPv4. GeoSite handles domains; GeoIP keeps private, Telegram and other ranges.'),
+            hybrid_cn:T('合并内置直连表与 ChinaRoute 的 IPv4 地址。新增旁路由防火墙后续规则处理。','Merge built-in direct ranges with ChinaRoute IPv4 entries.'),
+            private_only:T('保留私网、本机和自定义直连，其他受管连接交给 DAED。','Bypass only private, local and custom direct CIDRs; route all other managed traffic to DAED.')
         })[mode] || '';
         ds('dr-options-preview').textContent='';
     }
@@ -2450,13 +2545,13 @@
         ds('f-exclude-sources').disabled=locked || scopeMode === 'observe';
         ds('ds-cancel').hidden=!pending;
         ds('ds-cancel').disabled=scopeBusy;
-        ds('ds-run').textContent=pending ? '确认保留' : '预检并试运行';
+        ds('ds-run').textContent=pending ? T('确认保留','Confirm Scope') : T('预检并试运行','Preflight & Trial');
         var running=lastTelemetry && ['running','observe'].indexOf(lastTelemetry.status)>=0;
         ds('ds-run').disabled=scopeBusy || (!pending && (locked || !scopeDirty() || !running || !planValid || generalDirty));
         ds('btn-save-apply').disabled=locked || !!scopeDirty();
         ds('btn-reload-cfg').disabled=operating;
-        ds('ds-hint').textContent=pending ? '等待确认' : (generalDirty ? '先保存通用设置或重新读取配置' :
-            (!running ? '服务就绪后可试运行' : '只切换接管范围，无需重启'));
+        ds('ds-hint').textContent=pending ? T('等待确认','Awaiting confirmation') : (generalDirty ? T('先保存通用设置或重新读取配置','Save or reset General settings first') :
+            (!running ? T('服务就绪后可试运行','Start the service before running a scope trial') : T('只切换接管范围，无需重启','Applies scope immediately without restarting DAED')));
     }
     function scopePreview(doneMessage,style) {
         clearTimeout(scopeTimer);
@@ -2646,6 +2741,8 @@
         ds('dp-panel').classList.toggle('ds-dark',dark);
         ds('pane-diagnose').classList.toggle('ds-dark',dark);
         ds('ds-panel').classList.toggle('ds-dark',dark);
+        if (ds('dm-panel')) ds('dm-panel').classList.toggle('ds-dark',dark);
+        if (ds('du-panel')) ds('du-panel').classList.toggle('ds-dark',dark);
         ds('dp-values').hidden=!ok;
         ds('dp-empty').hidden=ok;
         state.className=ok?'dp-ok':'';
@@ -2805,7 +2902,7 @@
         if (!badge) {
             badge = document.createElement('span');
             badge.id = 'daed-product-version';
-            badge.title = 'Rust DAED 已安装版本';
+            badge.title = T('Rust DAED 已安装版本', 'Installed Rust DAED version');
             heading.insertBefore(badge, heading.querySelector(':scope > .menu-favorite-star'));
         }
         if (badge.textContent !== version) badge.textContent = version;
@@ -2819,7 +2916,9 @@
             d=d||{};lastTelemetry=d;
             renderProductVersion(d.version);
             var tag=ds('ds-live'), pf=d.pf||{}, ok=d.status==='running'||d.status==='observe';
-            var labels={running:'运行中',observe:'仅观察',standby:'已暂停',starting:'启动中',stopping:'停止中',
+            var labels=hostEn?{running:'Running',observe:'Observe',standby:'Standby',starting:'Starting',stopping:'Stopping',
+                stopped:'Stopped',degraded:'Degraded',unknown:'Unknown'}:
+                {running:'运行中',observe:'仅观察',standby:'已暂停',starting:'启动中',stopping:'停止中',
                 stopped:'已停止',degraded:'接管异常',unknown:'状态未知'};
             var label=labels[d.status]||labels.unknown;
             ds('srv-dot').className='daed-dot'+(ok?' is-up':(['unknown','degraded','starting','stopping'].indexOf(d.status)>=0?' is-starting':''));
@@ -2828,13 +2927,14 @@
             ds('srv-ram').textContent=ok && Number.isFinite(rss)?' · '+rss.toFixed(1)+' MiB':'';
             var v4=pf.direct_table==='daed_route4';
             ds('srv-rules').textContent=ok && pf.routes>0 && Number.isSafeInteger(direct) && direct>=0?
-                (v4?' · IPv4 旁路 ':' · PF 地址表 ')+direct.toLocaleString('zh-CN')+' 条':'';
+                (hostEn?((v4?' · IPv4 bypass ':' · PF table ')+direct.toLocaleString('en-US')):
+                ((v4?' · IPv4 旁路 ':' · PF 地址表 ')+direct.toLocaleString('zh-CN')+' 条')):'';
             var statusLink=ds('srv-status-tag');
-            statusLink.title=ds('srv-summary').textContent+(v4?
-                '。每条代表一个 IPv4 地址或网段，包含本机和自定义直连。':
-                '。PF 表统计 IPv4 和 IPv6 的地址与网段。')+'查看体检与网卡';
+            statusLink.title=ds('srv-summary').textContent+(hostEn?
+                (v4?'. Each entry is an IPv4 address or CIDR. Click to open Diagnostics.':'. PF table counts IPv4 and IPv6 prefixes. Click to open Diagnostics.'):
+                ((v4?'。每条代表一个 IPv4 地址或网段，包含本机和自定义直连。':'。PF 表统计 IPv4 和 IPv6 的地址与网段。')+'查看体检与网卡'));
             statusLink.setAttribute('aria-label',statusLink.title);
-            tag.textContent=ok?(d.trial_pending?'试运行 · ':'生效中 · ')+(scopeLabels[d.scope]||'待核对'):label;
+            tag.textContent=ok?(d.trial_pending?T('试运行 · ','Trial · '):T('生效中 · ','Active · '))+(scopeText(d.scope)||T('待核对','Pending')):label;
             tag.classList.toggle('ds-uncertain',!ok||!!d.trial_pending);
             if (Array.isArray(d.nics)) {
                 reportLan = d.nics.filter(function(n) { return n && n.device; });
@@ -2848,21 +2948,280 @@
         apiGet('/api/daed/service/status').done(render).fail(function(){render({status:'unknown'});}).always(function(){polling=false;});
     }
 
+    var diagNameEn = {
+        'DAED 服务进程':'DAED Daemon Process',
+        '控制通道':'Control Socket',
+        '虚拟网卡':'TUN Interface',
+        'PF 旁路与牵引':'PF Bypass & Redirection',
+        '透明 DNS 劫持':'Transparent DNS Interception',
+        'DAED DNS 出口':'DAED DNS Egress',
+        '看门狗':'Watchdog',
+        '本机 Unbound 协同':'Local Unbound Coordination',
+        '数据库热备':'Database Hot Backup'
+    };
+
     function runDiagnostics() {
+        loadUpgradeStatus();
         var tbody = document.getElementById('diag-tbody');
-        tbody.innerHTML = '<tr><td colspan="3" class="text-muted"><i class="fa fa-spinner fa-spin"></i> 正在核对服务、PF、DNS 与备份…</td></tr>';
+        tbody.innerHTML = '<tr><td colspan="3" class="text-muted"><i class="fa fa-spinner fa-spin"></i> ' +
+            esc(T('正在核对服务、PF、DNS 与备份…','Checking daemon, PF, DNS, Unbound coordination and backups…')) + '</td></tr>';
         apiGet('/api/daed/service/diagnose').done(function(res) {
             var checks = (res && res.checks) || [];
-            if (!checks.length) { tbody.innerHTML='<tr><td colspan="3">未读取到体检结果</td></tr>'; return; }
+            var countSpan = document.querySelector('#diag-heading span');
+            if (countSpan && checks.length) {
+                countSpan.textContent = hostEn ? (' · ' + checks.length + ' Checks') : (' · ' + checks.length + ' 项体检');
+            }
+            if (!checks.length) { tbody.innerHTML='<tr><td colspan="3">' + esc(T('未读取到体检结果','No diagnostic checks returned')) + '</td></tr>'; return; }
             tbody.innerHTML = checks.map(function(c) {
-                var badge = '<span class="daed-badge daed-badge-err">异常</span>';
-                if (c.status === 'pass') badge = '<span class="daed-badge daed-badge-ok">正常</span>';
-                if (c.status === 'warn') badge = '<span class="daed-badge daed-badge-warn">注意</span>';
-                if (c.status === 'idle') badge = '<span class="daed-badge text-muted">空闲</span>';
-                return '<tr><td><b>' + esc(c.name) + '</b></td><td>' + badge + '</td><td>' + esc(c.detail) + '</td></tr>';
+                var badge = '<span class="daed-badge daed-badge-err">' + T('异常','Error') + '</span>';
+                if (c.status === 'pass') badge = '<span class="daed-badge daed-badge-ok">' + T('正常','OK') + '</span>';
+                if (c.status === 'warn') badge = '<span class="daed-badge daed-badge-warn">' + T('注意','Warn') + '</span>';
+                if (c.status === 'idle') badge = '<span class="daed-badge text-muted">' + T('空闲','Idle') + '</span>';
+                var title = hostEn ? (diagNameEn[c.name] || c.name) : c.name;
+                return '<tr><td><b>' + esc(title) + '</b></td><td>' + badge + '</td><td>' + esc(c.detail) + '</td></tr>';
             }).join('');
             if (res && res.nics) renderNicsTable(res.nics);
-        }).fail(function(){tbody.innerHTML='<tr><td colspan="3">体检请求失败，状态未知</td></tr>';});
+        }).fail(function(){tbody.innerHTML='<tr><td colspan="3">' + esc(T('体检请求失败，状态未知','Diagnostic request failed')) + '</td></tr>';});
+    }
+
+    function loadMigratePreview(manual) {
+        if (migrateBusy) return;
+        var panel = ds('dm-panel'), badge = ds('dm-badge'), summary = ds('dm-summary'), applyBtn = ds('dm-apply');
+        if (!panel) return;
+        if (manual) {
+            panel.hidden = false;
+            badge.className = 'dm-badge';
+            badge.textContent = T('检测中','Checking');
+            summary.className = 'dm-body';
+            summary.textContent = T('正在扫描 daed.db 配置中的 Linux 接口名…','Scanning daed.db configs for Linux interface names…');
+            applyBtn.hidden = true;
+        }
+        apiGet('/api/daed/service/migratePreview').done(function(res) {
+            if (!res || (res.status !== 'ok' && res.status !== 'migrated')) {
+                if (manual) {
+                    badge.className = 'dm-badge dm-warn';
+                    badge.textContent = res && res.status === 'no_db' ? T('未初始化','No DB') : T('未确认','Unverified');
+                    summary.className = 'dm-body dm-warn';
+                    summary.textContent = (res && (res.error || res.reason)) || T('未能读取配置库状态，请确认服务已初始化。','Could not inspect daed.db yet.');
+                }
+                return;
+            }
+            var items = Array.isArray(res.items) ? res.items : [];
+            var targetLan = Array.isArray(res.lan_devices) && res.lan_devices.length ? res.lan_devices.join(', ') : 'lan';
+            if (res.changed && items.length) {
+                panel.hidden = false;
+                badge.className = 'dm-badge dm-warn';
+                badge.textContent = hostEn ? (items.length + ' to adapt') : ('待适配 ' + items.length + ' 份');
+                var sampleIfaces = [];
+                items.forEach(function(it) {
+                    (it.changes || []).forEach(function(ch) {
+                        (ch.from || []).forEach(function(n) { if (sampleIfaces.indexOf(n) < 0) sampleIfaces.push(n); });
+                    });
+                });
+                summary.className = 'dm-body dm-warn';
+                summary.textContent = hostEn
+                    ? ('Detected Linux NIC names (' + (sampleIfaces.join(', ') || 'eth*') + ') in ' + items.length + ' config(s). Click below to map them cleanly to OPNsense (' + targetLan + ') without touching nodes or routing rules.')
+                    : ('检测到 ' + items.length + ' 份配置含有 Linux 网卡名（' + (sampleIfaces.join(', ') || 'eth*') + '），可一键无损映射为当前 OPNsense 接口（' + targetLan + '），节点与分流规则完全保留。');
+                applyBtn.hidden = false;
+                applyBtn.disabled = false;
+            } else if (manual) {
+                panel.hidden = false;
+                badge.className = 'dm-badge dm-good';
+                badge.textContent = T('已适配 FreeBSD','FreeBSD Ready');
+                summary.className = 'dm-body dm-ok';
+                summary.textContent = hostEn
+                    ? ('Checked daed.db configs: no Linux NIC names remain (target LAN: ' + targetLan + ').')
+                    : ('已检查 daed.db 全部配置：均已适配 OPNsense FreeBSD 接口（' + targetLan + '），无需迁移。');
+                applyBtn.hidden = true;
+            } else {
+                panel.hidden = true;
+            }
+        }).fail(function() {
+            if (manual) {
+                badge.className = 'dm-badge dm-warn';
+                badge.textContent = T('请求失败','Failed');
+                summary.className = 'dm-body dm-warn';
+                summary.textContent = T('连接失败，未能检查配置迁移状态。','Connection failed while checking config migration.');
+            }
+        });
+    }
+
+    function applyMigration() {
+        if (migrateBusy) return;
+        migrateBusy = true;
+        var applyBtn = ds('dm-apply'), summary = ds('dm-summary'), badge = ds('dm-badge');
+        applyBtn.disabled = true;
+        summary.textContent = T('正在备份 daed.db 并重写接口字段…','Backing up daed.db and adapting interface bindings…');
+        apiPost('/api/daed/service/migrateApply').done(function(res) {
+            if (!res || (res.status !== 'migrated' && res.status !== 'ok')) {
+                summary.className = 'dm-body dm-warn';
+                summary.textContent = (res && (res.error || res.reason)) || T('迁移未完成，数据库保持原状。','Migration did not complete; database left untouched.');
+                applyBtn.disabled = false;
+                return;
+            }
+            badge.className = 'dm-badge dm-good';
+            badge.textContent = T('迁移完成','Migrated');
+            summary.className = 'dm-body dm-ok';
+            var count = Array.isArray(res.items) ? res.items.length : 0;
+            summary.textContent = hostEn
+                ? ('Adapted ' + count + ' config(s) to OPNsense interfaces with automatic SQLite backup. Running DAED has been reloaded.')
+                : ('已自动备份数据库并完成 ' + count + ' 份配置的接口迁移，运行中的服务已自动重载。');
+            applyBtn.hidden = true;
+            showToast(T('Linux 配置接口迁移已完成','Linux config interfaces adapted to OPNsense'));
+        }).fail(function() {
+            summary.className = 'dm-body dm-warn';
+            summary.textContent = T('迁移请求失败，请检查服务日志。','Migration request failed.');
+            applyBtn.disabled = false;
+        }).always(function() { migrateBusy = false; });
+    }
+
+    function renderUpgradePanel(res) {
+        var badge = ds('du-badge'), msg = ds('du-msg'), startBtn = ds('du-start'), revBtn = ds('du-revert'), input = ds('du-pkg-path');
+        if (!badge || !res || !res.status) return;
+        lastUpgrade = res;
+        clearInterval(upgradeTick);
+        var backups = Array.isArray(res.backups) ? res.backups : [];
+        var pend = (res.pending && typeof res.pending === 'object') ? res.pending : (res.status === 'pending' && res.id ? res : null);
+        if (res.status === 'pending' && pend && pend.id) {
+            upgradeTicket = pend.id;
+            input.disabled = true;
+            startBtn.disabled = upgradeBusy;
+            startBtn.textContent = T('确认留用新版本','Confirm Upgrade');
+            revBtn.disabled = upgradeBusy;
+            revBtn.textContent = T('立即撤回并回滚','Revert Trial Now');
+            var fromVer = pend.from_version || '?';
+            var toVer = pend.to_version || '?';
+            var deadline = Date.now() + Math.max(0, Number(pend.remaining || 0)) * 1000;
+            function tick() {
+                var left = Math.max(0, Math.ceil((deadline - Date.now()) / 1000));
+                badge.className = 'du-badge du-warn';
+                badge.textContent = hostEn ? ('Trial · ' + left + 's') : ('试运行 · ' + left + ' 秒');
+                msg.className = 'du-status du-warn';
+                msg.textContent = hostEn
+                    ? ('Candidate v' + toVer + ' (from v' + fromVer + ') is live. Confirm within ' + left + 's or watchdog will automatically roll back.')
+                    : ('候选版本 v' + toVer + '（原 v' + fromVer + '）正在试运行。请在 ' + left + ' 秒内验证代理并点击确认留用，超时将自动无损回滚。');
+                if (!left) { clearInterval(upgradeTick); setTimeout(loadUpgradeStatus, 1200); }
+            }
+            upgradeTick = setInterval(tick, 1000);
+            tick();
+            return;
+        }
+        upgradeTicket = '';
+        input.disabled = upgradeBusy;
+        startBtn.disabled = upgradeBusy;
+        startBtn.textContent = T('预检并试装 (180s)','Preflight & Trial (180s)');
+        revBtn.textContent = T('回退上一版本','Rollback Previous');
+        revBtn.disabled = upgradeBusy || backups.length === 0;
+        if (backups.length > 0) {
+            var rec = (res.recommended_rollback && res.recommended_rollback.filename) || backups[0].filename || backups[0].name || '';
+            badge.className = 'du-badge du-good';
+            badge.textContent = hostEn ? ('Rollback Ready (' + backups.length + ')') : ('已归档 ' + backups.length + ' 份');
+            msg.className = 'du-status';
+            msg.textContent = hostEn
+                ? ('Installed v' + (res.installed_version || '—') + '. Latest rollback archive: ' + rec + ' (preserves current daed.db).')
+                : ('当前版本 v' + (res.installed_version || '—') + '，最近回退归档：' + rec + '（回退时完整保留当前 daed.db）。');
+        } else {
+            badge.className = 'du-badge';
+            badge.textContent = T('就绪','Ready');
+            msg.className = 'du-status';
+            msg.textContent = T('支持离线 .pkg 预检试装（180 秒确认窗口），回退时完整保留当前 daed.db 配置。',
+                'Supports offline .pkg trial upgrades with a 180s auto-rollback window while preserving daed.db.');
+        }
+    }
+
+    function loadUpgradeStatus() {
+        apiGet('/api/daed/service/upgradeStatus').done(function(res) {
+            if (res && res.status) renderUpgradePanel(res);
+        });
+    }
+
+    function handleUpgradeStartOrConfirm() {
+        if (upgradeBusy) return;
+        var msg = ds('du-msg');
+        if (upgradeTicket) {
+            upgradeBusy = true;
+            ds('du-start').disabled = true;
+            apiPost('/api/daed/service/upgradeConfirm', {id: upgradeTicket}).done(function(res) {
+                if (res && res.status === 'confirmed') {
+                    clearInterval(upgradeTick);
+                    upgradeTicket = '';
+                    msg.className = 'du-status du-ok';
+                    msg.textContent = hostEn
+                        ? ('Upgrade to v' + (res.version || '') + ' confirmed.')
+                        : ('新版本 v' + (res.version || '') + ' 已确认留用。');
+                    showToast(T('升级已确认留用','Upgrade confirmed'));
+                    refreshTelemetry();
+                } else {
+                    msg.className = 'du-status du-err';
+                    msg.textContent = (res && (res.error || res.reason)) || T('确认失败，请刷新状态。','Confirm failed; refresh status.');
+                }
+            }).fail(function() {
+                msg.className = 'du-status du-err';
+                msg.textContent = T('确认请求失败，请检查连接。','Confirm request failed.');
+            }).always(function() { upgradeBusy = false; loadUpgradeStatus(); });
+            return;
+        }
+        var pkgPath = (ds('du-pkg-path').value || '').trim();
+        if (!pkgPath) {
+            msg.className = 'du-status du-warn';
+            msg.textContent = T('请先输入路由器本机上的离线 .pkg 文件路径（如 /tmp/os-daed-3.11.0.pkg）。',
+                'Enter the local .pkg path on this router first (e.g. /tmp/os-daed-3.11.0.pkg).');
+            ds('du-pkg-path').focus();
+            return;
+        }
+        upgradeBusy = true;
+        ds('du-start').disabled = true;
+        ds('du-revert').disabled = true;
+        msg.className = 'du-status du-warn';
+        msg.textContent = T('正在校验包清单 SHA-256、归档当前版本并启动 180 秒受保护试装…',
+            'Verifying package SHA-256, archiving current package & DB, and starting 180s protected trial…');
+        apiPost('/api/daed/service/upgradeTrial', {pkg_path: pkgPath, timeout: 180}).done(function(res) {
+            if (res && res.status === 'pending') {
+                showToast(T('试装已就绪，请在 180 秒内确认','Trial upgrade active; confirm within 180s'));
+                renderUpgradePanel(res);
+                refreshTelemetry();
+            } else {
+                msg.className = 'du-status du-err';
+                msg.textContent = (res && (res.error || res.reason)) || T('试装未通过就绪核验，已保留或恢复原版本。','Trial preflight/readiness failed; previous version kept.');
+                showToast(msg.textContent, true);
+            }
+        }).fail(function() {
+            msg.className = 'du-status du-err';
+            msg.textContent = T('试装请求中断，若超时未确认守护进程将自动回滚。','Trial request interrupted; watchdog will roll back on timeout.');
+        }).always(function() { upgradeBusy = false; loadUpgradeStatus(); });
+    }
+
+    function handleUpgradeRevert() {
+        if (upgradeBusy) return;
+        var isTrial = !!upgradeTicket;
+        if (!isTrial) {
+            var ask = T('确定无损回退到上一归档版本吗？当前 daed.db 节点与规则将完整保留。',
+                'Roll back to the previous archived package? Your current daed.db nodes and rules will be preserved.');
+            if (!window.confirm(ask)) return;
+        }
+        upgradeBusy = true;
+        ds('du-revert').disabled = true;
+        var msg = ds('du-msg');
+        msg.className = 'du-status du-warn';
+        msg.textContent = T('正在回退到上一版本并核对服务就绪…','Rolling back to previous package and verifying readiness…');
+        apiPost('/api/daed/service/upgradeRevert', isTrial ? {target: upgradeTicket} : {}).done(function(res) {
+            if (res && (res.status === 'rolled_back' || res.status === 'restored')) {
+                clearInterval(upgradeTick);
+                upgradeTicket = '';
+                msg.className = 'du-status du-ok';
+                msg.textContent = hostEn
+                    ? ('Restored v' + (res.restored_version || '') + ' cleanly with daed.db preserved.')
+                    : ('已无损回退至 v' + (res.restored_version || '') + '，daed.db 配置完整保留。');
+                showToast(msg.textContent);
+                refreshTelemetry();
+            } else {
+                msg.className = 'du-status du-err';
+                msg.textContent = (res && (res.error || res.reason)) || T('回退未完成，请检查备份与体检状态。','Rollback did not complete; check diagnostics.');
+            }
+        }).fail(function() {
+            msg.className = 'du-status du-err';
+            msg.textContent = T('回退请求失败，请重试。','Rollback request failed.');
+        }).always(function() { upgradeBusy = false; loadUpgradeStatus(); });
     }
 
     hostTabs.forEach(function(tab, index) {
@@ -2988,9 +3347,129 @@
         confirmStop();
     });
     document.getElementById('btn-reload').addEventListener('click', function() {
-        runServiceAction(this, '/api/daed/service/reload', '正在重载配置...', '热重载完成', false);
+        runServiceAction(this, '/api/daed/service/reload', T('正在重载配置...','Reloading configuration...'), T('热重载完成','Reloaded'), false);
     });
     document.getElementById('btn-run-diag').addEventListener('click', runDiagnostics);
+    ds('btn-check-migrate').addEventListener('click', function() { loadMigratePreview(true); });
+    ds('dm-apply').addEventListener('click', applyMigration);
+    ds('dm-dismiss').addEventListener('click', function() { ds('dm-panel').hidden = true; });
+    ds('du-start').addEventListener('click', handleUpgradeStartOrConfirm);
+    ds('du-revert').addEventListener('click', handleUpgradeRevert);
+    ds('du-refresh').addEventListener('click', loadUpgradeStatus);
+
+    var i18nStaticCache = null;
+    function applyHostLocale() {
+        var tabMap = {
+            overview:['总览','Overview'], log:['日志','Logs'], config:['配置','Configs'],
+            dns:['DNS','DNS'], routing:['路由','Routing'], group:['群组','Groups'],
+            node:['节点','Nodes'], subscription:['订阅','Subscriptions'],
+            general:['通用设置','General'], diagnose:['体检与网卡','Diagnostics']
+        };
+        hostTabs.forEach(function(t) {
+            var pair = tabMap[t.dataset.daedTab];
+            if (pair) t.textContent = hostEn ? pair[1] : pair[0];
+        });
+        var attrs = [
+            ['btn-start', '启动服务', 'Start Service'],
+            ['btn-stop', '停止并交回原有网关', 'Stop and Restore Gateway'],
+            ['btn-reload', '重载配置', 'Reload Config'],
+            ['btn-popout', '独立标签页打开', 'Open in Standalone Tab']
+        ];
+        attrs.forEach(function(a) {
+            var el = ds(a[0]);
+            if (!el) return;
+            var val = hostEn ? a[2] : a[1];
+            el.title = val;
+            el.setAttribute('aria-label', val);
+        });
+        var texts = [
+            ['daed-stop-heading', '停止内置 DAED？', 'Stop Built-in DAED?'],
+            ['daed-stop-note', '当前代理连接可能中断。受管设备的新连接将沿用原有防火墙和网关策略。', 'Active proxied connections may drop. New connections from managed hosts will fall back to existing OPNsense gateway rules.'],
+            ['daed-stop-cancel', '取消', 'Cancel'],
+            ['daed-stop-confirm', '停止服务', 'Stop Service'],
+            ['ds-title', '接管范围', 'Interception Scope'],
+            ['ds-cancel', '立即恢复', 'Revert Now'],
+            ['dm-title', '配置接口平滑迁移', 'Linux Config Migration'],
+            ['dm-hint', '仅替换 global 接口字段，节点、订阅、DNS 与路由规则完全不变，变更前自动备份数据库。', 'Adapts only global interface bindings; nodes, subscriptions, DNS and routing rules stay intact with automatic DB backup.'],
+            ['dm-apply', '一键适配 OPNsense 接口', 'Adapt to OPNsense Interfaces'],
+            ['dm-dismiss', '收起', 'Dismiss'],
+            ['lbl-save-apply', '保存通用设置', 'Save General Settings'],
+            ['lbl-reload-cfg', '重置', 'Reset'],
+            ['lbl-check-migrate', '检测 Linux 配置迁移', 'Check Linux Migration'],
+            ['dp-title', '转发性能', 'Forwarding Telemetry'],
+            ['dr-title', 'ChinaRoute 联动', 'ChinaRoute Sync'],
+            ['du-title', '受保护升级与版本回退', 'Safe Upgrade & Rollback'],
+            ['du-lead', '试装前自动归档原包与数据库，超时未确认或核心就绪失败自动秒级回滚。', 'Archives current package & DB before trial; auto-rolls back on timeout or readiness failure.'],
+            ['du-refresh', '刷新', 'Refresh'],
+            ['nic-heading', '网卡与硬件卸载', 'NICs & Hardware Offload']
+        ];
+        texts.forEach(function(item) {
+            var el = ds(item[0]);
+            if (el) el.textContent = hostEn ? item[2] : item[1];
+        });
+        scopeButtons.forEach(function(b) {
+            var label = scopeText(b.dataset.scope);
+            if (label) b.textContent = label;
+        });
+        var diagH = ds('diag-heading');
+        if (diagH && diagH.firstChild && diagH.firstChild.nodeType === 3) {
+            diagH.firstChild.nodeValue = hostEn ? 'Service & Network' : '服务与网络';
+            var sp = diagH.querySelector('span');
+            if (sp) sp.textContent = hostEn ? sp.textContent.replace(/(\d+)\s*项体检/, '$1 Checks') : sp.textContent.replace(/(\d+)\s*Checks/, '$1 项体检');
+        }
+        var runDiagBtn = ds('btn-run-diag');
+        if (runDiagBtn) runDiagBtn.innerHTML = '<i class="fa fa-refresh"></i> ' + esc(T('重新体检', 'Run Checks'));
+        if (!i18nStaticCache) {
+            i18nStaticCache = Array.from(document.querySelectorAll('#pane-general .daed-table-form td:first-child, #pane-diagnose thead th')).map(function(el) {
+                return {el: el, zh: el.innerHTML};
+            });
+        }
+        var enCells = {
+            '启用服务':'Enable Service',
+            '托管 LAN / VLAN 接口':'Managed LAN / VLAN Interfaces',
+            '内核旁路':'Kernel Bypass Mode',
+            '透明 DNS 劫持':'Transparent DNS Hijack',
+            'IPv6 透明代理牵引':'IPv6 Transparent Proxy',
+            '虚拟网卡 MTU':'TUN MTU',
+            'ConnectX / 万兆网卡 LRO 护航':'10GbE LRO / TOE Guard',
+            'WebUI 监听地址与端口':'WebUI Listen Address & Port',
+            '额外内核直连目的 CIDR':'Extra Direct Destination CIDRs',
+            '检查项':'Check', '状态':'Status', '详细信息':'Detail',
+            '接口':'Interface', '驱动与型号识别':'Driver & Model', '链路速率 / MTU':'Media / MTU',
+            '硬件加速特性':'Offload Flags', '调优建议':'Tuning Advice'
+        };
+        i18nStaticCache.forEach(function(item) {
+            if (!hostEn) { item.el.innerHTML = item.zh; return; }
+            var plain = item.el.textContent.trim();
+            for (var k in enCells) {
+                if (plain === k || plain.indexOf(k) >= 0) {
+                    var hasIcon = item.zh.indexOf('fa-info-circle') >= 0;
+                    item.el.innerHTML = (hasIcon ? '<i class="fa fa-info-circle text-muted"></i> ' : '') +
+                        (plain.indexOf('daed0') >= 0 ? '<code>daed0</code> ' : '') + enCells[k];
+                    break;
+                }
+            }
+        });
+        routeOptions();
+        if (lastUpgrade) renderUpgradePanel(lastUpgrade);
+        else renderUpgradePanel({status: 'idle', backups: []});
+        if (lastTelemetry) {
+            var snap = lastTelemetry;
+            polling = false;
+            renderPerformance(snap);
+            renderRoute(snap);
+            scopeControls();
+        }
+    }
+    window.setDaedHostLang = function(lang) {
+        window.daedHostLang = lang;
+        hostEn = detectHostEnglish();
+        applyHostLocale();
+        renderedNics = '';
+        if (lastTelemetry && Array.isArray(lastTelemetry.nics)) renderNicsTable(lastTelemetry.nics);
+        refreshTelemetry();
+    };
+    if (hostEn) applyHostLocale();
 
     if (mountConsole()) return;
     // OPNsense default.volt scrolls $('html,aside') on ready to center active sidebar items,

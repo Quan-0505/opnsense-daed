@@ -44,3 +44,5 @@ jobs:
             --skip-binary --skip-web \
             --out /tmp/os-daed-dryrun.pkg
           ls -lh /tmp/os-daed-dryrun.pkg
+          python3 scripts/build-pkg-repo.py /tmp/os-daed-dryrun.pkg --out /tmp/os-daed-repo
+          ls -la /tmp/os-daed-repo /tmp/os-daed-repo/freebsd-15-amd64

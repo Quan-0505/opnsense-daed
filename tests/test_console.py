@@ -74,6 +74,23 @@ class ConsoleBoundary(unittest.TestCase):
         self.assertEqual(text.count("'/api/daed/service/stop'"), 1)
         self.assertNotIn("min-width: 560px", text)
 
+    def test_bilingual_and_upgrade_migration_panels_integrated(self):
+        text = VIEW.read_text(encoding="utf-8")
+        for panel_id in ('id="dm-panel"', 'id="du-panel"', 'id="du-pkg-path"', 'id="du-start"', 'id="du-revert"', 'id="dm-apply"'):
+            self.assertIn(panel_id, text)
+        for endpoint in (
+            "'/api/daed/service/migratePreview'",
+            "'/api/daed/service/migrateApply'",
+            "'/api/daed/service/upgradeStatus'",
+            "'/api/daed/service/upgradeTrial'",
+            "'/api/daed/service/upgradeConfirm'",
+            "'/api/daed/service/upgradeRevert'",
+        ):
+            self.assertIn(endpoint, text)
+        self.assertIn("window.setDaedHostLang", text)
+        self.assertIn("Safe Upgrade & Rollback", text)
+        self.assertIn("Linux Config Migration", text)
+
     def test_no_implicit_fallback_to_an_older_web_tree(self):
         with self.assertRaises(ValueError):
             builder.verify_web_tree({"index.html": b"old"})
