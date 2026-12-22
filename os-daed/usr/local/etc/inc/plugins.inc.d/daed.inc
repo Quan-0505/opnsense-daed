@@ -30,7 +30,7 @@ function daed_configure()
     return [
         'bootup' => ['daed_configure_do'],
         'local' => ['daed_configure_sync_pf'],
-        'newwanip' => ['daed_configure_sync_pf'],
+        'newwanip' => ['daed_configure_wan_change'],
     ];
 }
 
@@ -39,6 +39,7 @@ function daed_configure_do($verbose = false)
     if (daed_enabled()) {
         configd_run('template reload OPNsense/Daed');
         configd_run('daed start');
+        configd_run('daed sweep-states');
     }
 }
 
@@ -46,6 +47,14 @@ function daed_configure_sync_pf($verbose = false)
 {
     if (daed_enabled()) {
         configd_run('daed sync-pf');
+    }
+}
+
+function daed_configure_wan_change($verbose = false)
+{
+    if (daed_enabled()) {
+        configd_run('daed sync-pf');
+        configd_run('daed sweep-states');
     }
 }
 

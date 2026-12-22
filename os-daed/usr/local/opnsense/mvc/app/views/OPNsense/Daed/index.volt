@@ -636,7 +636,11 @@
     }
     #du-panel #du-pkg-path, #du-panel #du-source-url, #du-panel #du-backup-select {
         flex:1 1 220px; min-width:0; max-width:100%; height:36px; padding:6px 10px;
-        border:1px solid var(--ds-rule); border-radius:7px; background:var(--ds-paper); color:var(--ds-ink);
+        border:1px solid var(--ds-rule); border-radius:7px; background-color:var(--ds-paper); color:var(--ds-ink);
+    }
+    #du-panel #du-backup-select {
+        background-image:none !important; background-repeat:no-repeat !important;
+        -webkit-appearance:menulist; appearance:auto; padding-right:26px;
     }
     #du-panel .du-subrow {
         display:flex; flex-wrap:wrap; gap:8px; align-items:center; margin-top:10px;
@@ -694,14 +698,53 @@
         padding:1px 5px; border-radius:4px; font-size:11px; font-weight:600;
         background:var(--ds-paper); color:var(--ds-active); border:1px solid var(--ds-rule);
     }
+    #dt-panel .dt-form {
+        display:flex; flex-wrap:wrap; gap:8px; align-items:center; margin-top:10px;
+    }
+    #dt-panel #dt-target {
+        flex:2 1 200px; min-width:0; max-width:100%; height:36px; padding:6px 10px;
+        border:1px solid var(--ds-rule); border-radius:7px; background-color:var(--ds-paper); color:var(--ds-ink);
+    }
+    #dt-panel #dt-client {
+        flex:1 1 140px; min-width:0; max-width:100%; height:36px; padding:6px 10px;
+        border:1px solid var(--ds-rule); border-radius:7px; background-color:var(--ds-paper); color:var(--ds-ink);
+    }
+    #dt-panel #dt-proto-port {
+        flex:0 1 124px; min-width:110px; max-width:100%; height:36px; padding:6px 26px 6px 10px;
+        border:1px solid var(--ds-rule); border-radius:7px; background-color:var(--ds-paper); color:var(--ds-ink);
+        background-image:none !important; background-repeat:no-repeat !important;
+        -webkit-appearance:menulist; appearance:auto;
+    }
+    #dt-panel .dt-verdict {
+        margin-top:10px; padding:9px 12px; border-radius:8px; font-size:13px; line-height:1.5;
+        background:var(--ds-back); color:var(--ds-ink); border:1px solid var(--ds-rule); word-break:break-word;
+    }
+    #dt-panel .dt-verdict.dt-ok { background:var(--ds-light); color:var(--ds-good); border-color:transparent; }
+    #dt-panel .dt-verdict.dt-warn { background:var(--ds-info); color:var(--ds-active); border-color:transparent; }
+    #dt-panel .dt-verdict.dt-err { background:rgba(192,57,43,.1); color:#c0392b; border-color:transparent; }
+    #dt-panel .dt-grid {
+        display:grid; grid-template-columns:repeat(4,minmax(0,1fr)); gap:10px; margin-top:10px;
+    }
+    #dt-panel .dt-step {
+        padding:10px 12px; border:1px solid var(--ds-rule); border-radius:8px; background:var(--ds-back);
+        display:flex; flex-direction:column; gap:4px; min-width:0;
+    }
+    #dt-panel .dt-step strong { font-size:12px; color:var(--ds-ink); }
+    #dt-panel .dt-step .dt-val { font-size:13px; font-weight:600; color:var(--ds-active); word-break:break-word; }
+    #dt-panel .dt-step .dt-sub { font-size:12px; color:var(--ds-muted); word-break:break-word; }
+    @container native-pane (max-width:900px) {
+        #dt-panel .dt-grid { grid-template-columns:repeat(2,minmax(0,1fr)); }
+    }
     @container native-pane (max-width:700px) {
         #daed-onboard .ob-steps { grid-template-columns:minmax(0,1fr); }
     }
     @container (max-width:540px) {
-        #du-panel .du-form, #du-panel .du-subrow { flex-direction:column; align-items:stretch; }
-        #du-panel #du-pkg-path, #du-panel #du-source-url, #du-panel #du-backup-select { flex:none; width:100%; }
+        #du-panel .du-form, #du-panel .du-subrow, #dt-panel .dt-form { flex-direction:column; align-items:stretch; }
+        #du-panel #du-pkg-path, #du-panel #du-source-url, #du-panel #du-backup-select,
+        #dt-panel #dt-target, #dt-panel #dt-client, #dt-panel #dt-proto-port { flex:none; width:100%; }
         #du-panel .du-actions { width:100%; display:grid; grid-template-columns:minmax(0,1fr); gap:8px; }
-        #du-panel .du-actions .btn, #dm-panel .dm-actions .btn, #du-panel .du-subrow .btn { width:100%; min-height:40px; white-space:normal; }
+        #du-panel .du-actions .btn, #dm-panel .dm-actions .btn, #du-panel .du-subrow .btn, #dt-panel .dt-form .btn { width:100%; min-height:40px; white-space:normal; }
+        #dt-panel .dt-grid { grid-template-columns:minmax(0,1fr); }
     }
 </style>
 
@@ -1093,10 +1136,36 @@
                     <button type="button" class="btn btn-default" id="du-revert" disabled>回退上一版本</button>
                 </div>
             </section>
+            <section class="daed-report" id="dt-panel" aria-labelledby="dt-title">
+                <div class="du-head">
+                    <div>
+                        <h3 id="dt-title">全链路路由追踪 · 排障诊断</h3>
+                        <p id="dt-note">只读输入任意域名或 IPv4，1 秒定位「客户端接管 → DNS 上游与解析 → PF 内核旁路 → DAED 路由规则」完整路径。</p>
+                    </div>
+                </div>
+                <div class="dt-form">
+                    <input type="text" id="dt-target" class="daed-mono" autocomplete="off"
+                           aria-label="追踪目标域名或 IPv4" placeholder="域名或 IPv4，例如 openai.com / www.baidu.com / 1.1.1.1">
+                    <input type="text" id="dt-client" class="daed-mono" autocomplete="off"
+                           aria-label="可选局域网客户端 IPv4" placeholder="客户端 IP（留空模拟受管设备）">
+                    <select id="dt-proto-port" class="daed-mono" aria-label="协议与端口">
+                        <option value="tcp:443">TCP 443</option>
+                        <option value="udp:443">UDP 443</option>
+                        <option value="tcp:80">TCP 80</option>
+                        <option value="udp:53">UDP 53</option>
+                    </select>
+                    <button type="button" class="btn btn-primary" id="dt-run"><i class="fa fa-search"></i> <span id="lbl-dt-run">开始追踪</span></button>
+                </div>
+                <div class="dt-verdict" id="dt-verdict" hidden></div>
+                <div class="dt-grid" id="dt-grid" hidden></div>
+            </section>
             <section class="daed-report" aria-labelledby="diag-heading">
                 <div style="display:flex;align-items:center;justify-content:space-between;margin-bottom:.75em;flex-wrap:wrap;gap:8px;">
-                    <h3 id="diag-heading">服务与网络<span> · 8 项体检</span></h3>
-                    <button type="button" class="btn btn-primary btn-xs" id="btn-run-diag"><i class="fa fa-refresh"></i> 重新体检</button>
+                    <h3 id="diag-heading">服务与网络<span> · 11 项体检</span></h3>
+                    <div style="display:flex;flex-wrap:wrap;gap:6px;align-items:center;">
+                        <button type="button" class="btn btn-default btn-xs" id="btn-sweep-states"><i class="fa fa-broom fa-eraser"></i> <span id="lbl-sweep-states">清扫 WAN 旧状态</span></button>
+                        <button type="button" class="btn btn-primary btn-xs" id="btn-run-diag"><i class="fa fa-refresh"></i> 重新体检</button>
+                    </div>
                 </div>
                 <div class="table-responsive">
                     <table class="table table-condensed">
@@ -3072,6 +3141,7 @@
         'DAED DNS 出口':'DAED DNS Egress',
         '看门狗':'Watchdog',
         '本机 Unbound 协同':'Local Unbound Coordination',
+        'WAN 状态健康':'WAN State Hygiene',
         '数据库热备':'Database Hot Backup'
     };
 
@@ -3757,7 +3827,131 @@
     document.getElementById('btn-reload').addEventListener('click', function() {
         runServiceAction(this, '/api/daed/service/reload', T('正在重载配置...','Reloading configuration...'), T('热重载完成','Reloaded'), false);
     });
+    var lastTraceRes = null;
+    function renderTraceResult(res) {
+        var box = ds('dt-verdict'), grid = ds('dt-grid');
+        if (!box || !grid) return;
+        if (!res || res.status !== 'ok') {
+            box.hidden = false;
+            grid.hidden = true;
+            box.className = 'dt-verdict dt-err';
+            box.textContent = (res && res.error) || T('追踪失败，请检查域名或 IPv4 格式。', 'Trace failed. Please verify the domain or IPv4 address.');
+            return;
+        }
+        lastTraceRes = res;
+        box.hidden = false;
+        grid.hidden = false;
+        var v = res.verdict, vt = res.verdict_target || '-';
+        if (v === 'bypass_by_scope') {
+            box.className = 'dt-verdict dt-warn';
+            box.textContent = hostEn
+                ? ('Verdict: Client is outside DAED interception (' + (res.scope && res.scope.reason || 'scope') + ') → falls back to OPNsense gateway.')
+                : ('综合结论：该客户端未被 DAED 接管（' + (res.scope && res.scope.reason || '接管范围') + '），流量直接走 OPNsense 原网关。');
+        } else if (v === 'pf_kernel_direct') {
+            box.className = 'dt-verdict dt-ok';
+            box.textContent = hostEn
+                ? ('Verdict: Matched PF kernel bypass table <' + (res.pf && res.pf.table || 'daed_direct') + '> → direct at kernel layer (never enters TUN).')
+                : ('综合结论：命中 PF 内核旁路表 <' + (res.pf && res.pf.table || 'daed_direct') + '>，数据包在内核层直接直连，不进入 TUN。');
+        } else if (v === 'daed_rule') {
+            box.className = 'dt-verdict dt-ok';
+            box.textContent = hostEn
+                ? ('Verdict: Enters TUN → matched DAED routing rule (line ' + (res.route && res.route.rule_line || 0) + ') → outbound "' + vt + '".')
+                : ('综合结论：进入 DAED TUN → 命中路由规则（第 ' + (res.route && res.route.rule_line || 0) + ' 行）→ 最终出口「' + vt + '」。');
+        } else {
+            box.className = 'dt-verdict dt-warn';
+            box.textContent = T('综合结论：未能完全判定最终出口，请检查 DAED 路由配置。', 'Verdict: Unable to determine final outbound; inspect DAED routing rules.');
+        }
+
+        var sc = res.scope || {}, dn = res.dns || {}, pf = res.pf || {}, rt = res.route || {};
+        var scVal = sc.intercepted ? T('已纳入接管', 'Intercepted') : T('未接管 / 排除', 'Bypassed / Excluded');
+        var scSub = (sc.client_ip ? (sc.client_ip + ' · ') : T('模拟受管设备 · ', 'Simulated host · ')) + (sc.mode || '-') + ' (' + (sc.reason || '-') + ')';
+        var ips = Array.isArray(dn.resolved_ips) ? dn.resolved_ips : [];
+        var dnVal = dn.upstream ? (T('上游: ', 'Upstream: ') + dn.upstream) : (ips.length ? ips[0] : T('未解析到 A 记录', 'No IPv4 answer'));
+        var dnSub = (ips.length ? ('IPv4: ' + ips.slice(0, 3).join(', ')) : T('无 A 记录', 'No A record')) +
+            (dn.rule_summary ? (' · ' + dn.rule_summary) : '');
+        var pfVal = pf.all_bypassed ? T('内核直连旁路', 'Kernel Direct Bypass')
+            : (pf.any_bypassed ? T('部分 IP 命中旁路', 'Partial PF Bypass') : T('未命中旁路 → 进 TUN', 'Not Bypassed → TUN'));
+        var pfSub = '<' + (pf.table || 'daed_direct') + '> · ' +
+            (Array.isArray(pf.ips) && pf.ips.length ? pf.ips.slice(0, 3).map(function(x) { return x.ip + (x.pf_bypass ? ' ✓' : ' ×'); }).join(', ') : '-');
+        var rtVal = rt.matched ? (T('出口: ', 'Outbound: ') + rt.outbound) : T('未匹配', 'Unmatched');
+        var rtSub = (rt.rule_line ? (T('第 ', 'Line ') + rt.rule_line + T(' 行 · ', ' · ')) : '') +
+            (rt.rule_summary || rt.error || (res.proto + '/' + res.port));
+
+        var steps = [
+            [T('① 客户端接管判定', '1. Client Scope'), scVal, scSub],
+            [T('② DNS 策略与解析', '2. DNS Policy & A Record'), dnVal, dnSub],
+            [T('③ PF 内核直连旁路', '3. PF Kernel Bypass'), pfVal, pfSub],
+            [T('④ DAED 路由规则', '4. DAED Routing Rule'), rtVal, rtSub]
+        ];
+        grid.innerHTML = steps.map(function(s) {
+            return '<div class="dt-step"><strong>' + esc(s[0]) + '</strong><span class="dt-val">' + esc(s[1]) + '</span><span class="dt-sub">' + esc(s[2]) + '</span></div>';
+        }).join('');
+    }
+
+    function handleRouteTrace() {
+        var target = (ds('dt-target').value || '').trim();
+        var clientIp = (ds('dt-client').value || '').trim();
+        var pp = (ds('dt-proto-port').value || 'tcp:443').split(':');
+        var btn = ds('dt-run');
+        if (!target) {
+            renderTraceResult({status: 'failed', error: T('请输入要追踪的域名或 IPv4 地址。', 'Please enter a domain or IPv4 address.')});
+            return;
+        }
+        btn.disabled = true;
+        var box = ds('dt-verdict');
+        box.hidden = false;
+        box.className = 'dt-verdict dt-warn';
+        box.textContent = T('正在追踪全链路规则与 PF 状态…', 'Tracing scope, DNS, PF bypass and DAED routing…');
+        $.ajax({
+            url: '/api/daed/service/traceRoute',
+            type: 'POST',
+            data: {
+                target: target,
+                client_ip: clientIp,
+                proto: pp[0] || 'tcp',
+                port: pp[1] || '443'
+            },
+            dataType: 'json'
+        }).done(function(res) {
+            renderTraceResult(res);
+        }).fail(function() {
+            renderTraceResult({status: 'failed', error: T('追踪请求失败，请重试。', 'Trace request failed.')});
+        }).always(function() {
+            btn.disabled = false;
+        });
+    }
+
+    function handleSweepStates() {
+        var btn = ds('btn-sweep-states');
+        if (!btn || btn.disabled) return;
+        btn.disabled = true;
+        $.ajax({
+            url: '/api/daed/service/sweepStates',
+            type: 'POST',
+            data: {dry_run: '0'},
+            dataType: 'json'
+        }).done(function(res) {
+            if (res && res.status === 'ok') {
+                var k = Number(res.un_natted_killed || 0);
+                var oldNote = res.old_wan_killed ? (hostEn ? (', retired WAN ' + res.old_wan_ip + ' cleared') : ('，已清旧 WAN ' + res.old_wan_ip)) : '';
+                showToast(hostEn
+                    ? ('WAN state sweep done (' + (res.wan_iface || 'wan') + '): ' + k + ' un-NATted killed' + oldNote)
+                    : ('WAN 状态清扫完成（' + (res.wan_iface || 'wan') + '）：清除 ' + k + ' 条无 NAT 旧状态' + oldNote));
+                runDiagnostics();
+            } else {
+                showToast((res && res.error) || T('WAN 状态清扫失败', 'WAN state sweep failed'), true);
+            }
+        }).fail(function() {
+            showToast(T('WAN 状态清扫请求失败', 'WAN state sweep request failed'), true);
+        }).always(function() {
+            btn.disabled = false;
+        });
+    }
+
     document.getElementById('btn-run-diag').addEventListener('click', runDiagnostics);
+    ds('btn-sweep-states').addEventListener('click', handleSweepStates);
+    ds('dt-run').addEventListener('click', handleRouteTrace);
+    ds('dt-target').addEventListener('keydown', function(e) { if (e.key === 'Enter') { e.preventDefault(); handleRouteTrace(); } });
     ds('btn-check-migrate').addEventListener('click', function() { loadMigratePreview(true); });
     ds('dm-apply').addEventListener('click', applyMigration);
     ds('dm-dismiss').addEventListener('click', function() { ds('dm-panel').hidden = true; });
@@ -3848,7 +4042,11 @@
             ['ob-s3-t', '3. 排除管理端并 60s 试运行', '3. Exclude Admin Host & Run 60s Trial'],
             ['ob-s3-d', '先在下方一键排除当前浏览器管理端，再点击「预检并试运行」，60 秒内未确认将自动回退。', 'Exclude your current browser host first, then run a 60s scope trial with automatic rollback if unconfirmed.'],
             ['ob-go-scope', '定位到接管范围', 'Jump to Scope'],
-            ['nic-heading', '网卡与硬件卸载', 'NICs & Hardware Offload']
+            ['nic-heading', '网卡与硬件卸载', 'NICs & Hardware Offload'],
+            ['dt-title', '全链路路由追踪 · 排障诊断', 'End-to-End Route Trace'],
+            ['dt-note', '只读输入任意域名或 IPv4，1 秒定位「客户端接管 → DNS 上游与解析 → PF 内核旁路 → DAED 路由规则」完整路径。', 'Read-only trace for any domain or IPv4 across Client Scope → DNS → PF Kernel Bypass → DAED Routing Rule.'],
+            ['lbl-dt-run', '开始追踪', 'Trace Route'],
+            ['lbl-sweep-states', '清扫 WAN 旧状态', 'Sweep Stale WAN States']
         ];
         texts.forEach(function(item) {
             var el = ds(item[0]);
@@ -3856,6 +4054,9 @@
         });
         if (ds('ds-host-filter')) ds('ds-host-filter').placeholder = T('搜索主机名或 IP', 'Filter hostname or IP');
         if (ds('du-source-url')) ds('du-source-url').placeholder = T('留空默认检查 GitHub Releases，或填自建静态 pkg 源 HTTPS URL', 'Leave blank for GitHub Releases, or enter a custom HTTPS pkg repo URL');
+        if (ds('dt-target')) ds('dt-target').placeholder = T('域名或 IPv4，例如 openai.com / www.baidu.com / 1.1.1.1', 'Domain or IPv4, e.g. openai.com / 1.1.1.1');
+        if (ds('dt-client')) ds('dt-client').placeholder = T('客户端 IP（留空模拟受管设备）', 'Optional client IPv4');
+        if (lastTraceRes) renderTraceResult(lastTraceRes);
         renderLanHosts();
         scopeButtons.forEach(function(b) {
             var label = scopeText(b.dataset.scope);

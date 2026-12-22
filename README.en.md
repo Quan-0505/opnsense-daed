@@ -6,8 +6,11 @@
 
 ---
 
-## Highlights (`v3.12.0`)
+## Highlights (`v3.13.0`)
 
+- **Native OPNsense 26.7 Dashboard Widget & Health API**: Add the native **Rust DAED** widget right on the OPNsense lobby dashboard (`/api/daed/service/health`, zero heavy scans) with `syslog` alerting from the fail-open watchdog.
+- **Surgical Stale WAN PF State Sweep**: Automatically cleans leaked un-NATted outbound RFC1918 WAN states (`pfctl -k id`) and retired PPPoE WAN IP states on `bootup`/`newwanip` without ever flushing global PF states, backed by the 11th diagnostic check (**WAN State Hygiene**).
+- **4-Layer End-to-End Route Tracer**: Enter any domain or IPv4 in **Diagnostics** for a read-only trace across **Client Scope → DNS Policy & A Record → PF Kernel Bypass → DAED Routing Rule**.
 - **Native FreeBSD Data Plane (`x86-64-v2` universal)**: Runs directly on OPNsense with zero sidecar VM and zero one-arm hairpinning. Uses `kqueue`, 64-shard `smoltcp` TCP stacks, adaptive receive windows, bounded async TX worker, and PF `<daed_direct>` / `<daed_route4>` kernel bypass tables.
 - **No-SSH Safe Hot-Upgrade & Instant Rollback**:
   - Upload a `.pkg` directly from your browser, check HTTPS GitHub Releases / custom static `pkg(8)` repos with strict **SHA-256 verification**, or stage a local `/tmp/*.pkg`.
@@ -100,6 +103,7 @@ python3 scripts/build-opnsense-pkg.py --skip-binary --skip-web --out os-daed-dry
 
 ## Documentation Index
 
+- [3.13.0 Native Dashboard Widget, Stale WAN State Sweep & Route Tracer (ZH)](docs/release-3.13.0.md)
 - [3.12.0 No-SSH Upgrade Loop, LAN Host Picker & Verification Report (ZH)](docs/release-3.12.0.md)
 - [All-in-One Migration, Safe Hot-Upgrade & Static pkg Repo Guide (ZH)](docs/all-in-one-and-upgrade-3.11.0.md)
 - [3.10.0 Multi-Core TX Worker & Queue Performance (ZH)](docs/performance-3.10.0.md)

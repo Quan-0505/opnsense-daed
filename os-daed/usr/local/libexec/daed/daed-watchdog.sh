@@ -22,6 +22,13 @@ echo $$ > "$WATCHDOG_PIDFILE"
 
 log_msg() {
     printf '%s [watchdog] %s\n' "$(date '+%Y-%m-%dT%H:%M:%S%z')" "$1" >> "$WD_LOG"
+    case "$1" in
+        ALERT:*|*Fail-Open*|*hung/deadlocked*|*unverified*)
+            if [ -x /usr/bin/logger ]; then
+                /usr/bin/logger -t daed -p daemon.err "$1" >/dev/null 2>&1 || true
+            fi
+            ;;
+    esac
 }
 
 load_env() {

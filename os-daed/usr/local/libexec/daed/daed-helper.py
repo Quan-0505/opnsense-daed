@@ -25,6 +25,8 @@ import daed_rule_audit as rule_audit
 import daed_upgrade as upgrade
 import daed_migrate as migrate
 import daed_hosts as hosts_mod
+import daed_states as states_mod
+import daed_trace as trace_mod
 
 ENV_FILE = Path("/usr/local/etc/daed/daed.env")
 PID_FILE = Path("/var/run/daed/daed.pid")
@@ -2048,6 +2050,20 @@ def diagnose():
     if CONFIG_XML.is_file():
         ub_level, ub_detail, _ = migrate.check_unbound_coordination(CONFIG_XML, DB_FILE, env)
         add("本机 Unbound 协同", ub_level, ub_detail)
+        wan_sweep = states_mod.sweep_stale_states(run_cmd, dry_run=True, record_wan_ip=False)
+        if wan_sweep.get("status") == "ok":
+            bad_cnt = int(wan_sweep.get("un_natted_found") or 0)
+            old_wan = str(wan_sweep.get("old_wan_ip") or "")
+            w_if = wan_sweep.get("wan_iface") or "wan"
+            if bad_cnt > 0 or old_wan:
+                parts = []
+                if bad_cnt > 0:
+                    parts.append(f"发现 {bad_cnt} 条无 NAT 外发旧状态")
+                if old_wan:
+                    parts.append(f"检测到旧 WAN IP ({old_wan}) 残留待清扫")
+                add("WAN 状态健康", "warn", f"{w_if} · " + "，".join(parts))
+            else:
+                add("WAN 状态健康", "pass", f"{w_if} · 未发现无 NAT 或换址陈旧状态")
     snaps = [p for p in BACKUP_DIR.glob("daed-*.db") if p.is_file() and p.stat().st_size]
     add("数据库热备", "pass" if snaps else "warn",
         f"现有 {len(snaps)} 份非空快照" if snaps else "尚无可见的非空快照")
@@ -2312,8 +2328,139 @@ def migrate_action(apply=False):
     return 0
 
 
+def _watchdog_alerts_24h(log_path=Path("/var/log/daed/watchdog.log")):
+    if not log_path.is_file():
+        return 0
+    cutoff = time.time() - 86400
+    count = 0
+    try:
+        lines = log_path.read_text(encoding="utf-8", errors="ignore").splitlines()[-400:]
+        for line in lines:
+            if "ALERT:" not in line and "hung/deadlocked" not in line:
+                continue
+            ts_tok = line.split(" ", 1)[0]
+            try:
+                # 2026-12-22T22:05:32+0800
+                t_clean = re.sub(r"([+-]\d{2}):(\d{2})$", r"\1\2", ts_tok)
+                ts = time.mktime(time.strptime(t_clean[:19], "%Y-%m-%dT%H:%M:%S"))
+                if ts >= cutoff:
+                    count += 1
+            except ValueError:
+                count += 1
+    except OSError:
+        return 0
+    return count
+
+
+def health_action():
+    """Lightweight health summary for OPNsense Dashboard Widget, Monit & external probes."""
+    env = policy_env()
+    proc = read_pid_and_proc()
+    readiness = _ready() if proc else {}
+    tun = inspect_tun()
+    pf = inspect_pf()
+    mode = mode_of(env)
+    status = health_state(proc, readiness, tun, pf, mode)
+    wd_pid = read_watchdog_pid()
+    drops = int(tun.get("idrop") or 0) + int(tun.get("odrop") or 0) + int(tun.get("ierrs") or 0) + int(tun.get("oerrs") or 0)
+    last_sweep = states_mod.read_last_sweep()
+    stale_cnt = int(last_sweep.get("un_natted_found") or 0) if last_sweep.get("dry_run") else max(
+        0, int(last_sweep.get("un_natted_found") or 0) - int(last_sweep.get("un_natted_killed") or 0)
+    )
+    excluded = [x for x in re.split(r"[\s,;]+", env.get("DAED_EXCLUDE_SOURCES", "")) if x.strip()]
+    included = [x for x in re.split(r"[\s,;]+", env.get("DAED_INCLUDE_SOURCES", "")) if x.strip()]
+    ver = ""
+    try:
+        ver_file = Path("/usr/local/opnsense/version/daed")
+        if ver_file.is_file():
+            ver = str(json.loads(ver_file.read_text(encoding="utf-8")).get("product_version") or "")
+    except (OSError, ValueError):
+        pass
+    if status == "running":
+        level = "warn" if (drops > 0 or not wd_pid or stale_cnt > 0) else "ok"
+    elif status == "observe":
+        level = "observe"
+    elif status == "standby":
+        level = "warn"
+    else:
+        level = "fail"
+    res = {
+        "ok": status in ("running", "observe") and bool(proc) and bool(readiness.get("productReady")),
+        "level": level,
+        "status": status,
+        "running": bool(proc),
+        "version": ver or str(readiness.get("productVersion") or ""),
+        "pid": proc["pid"] if proc else 0,
+        "rss_mib": float(proc["rss_mb"]) if proc else 0.0,
+        "watchdog_online": bool(wd_pid),
+        "watchdog_alerts_24h": _watchdog_alerts_24h(),
+        "scope_mode": mode,
+        "included_count": len(included),
+        "excluded_count": len(excluded),
+        "tun_up": bool(tun.get("up")),
+        "tun_rx_packets": int(tun.get("ipkts") or 0),
+        "tun_tx_packets": int(tun.get("opkts") or 0),
+        "tun_drops": drops,
+        "pf_rules": int(pf.get("routes") or 0),
+        "direct_table": str(pf.get("direct_table") or "daed_direct"),
+        "direct_entries": int(pf.get("direct_table_entries") or 0),
+        "stale_wan_states": stale_cnt,
+    }
+    print(json.dumps(res, ensure_ascii=False))
+    return 0
+
+
+def sweep_states_action(dry_run=False):
+    try:
+        res = states_mod.sweep_stale_states(run_cmd, dry_run=bool(dry_run))
+    except (ValueError, OSError, RuntimeError) as exc:
+        res = {"status": "failed", "error": str(exc)}
+    print(json.dumps(res, ensure_ascii=False))
+    return 0
+
+
+def trace_route_action(payload=""):
+    try:
+        if not payload or not re.fullmatch(r"[A-Za-z0-9_-]{1,2048}", payload):
+            raise ValueError("bad trace payload")
+        obj = json.loads(base64.urlsafe_b64decode(payload + "=" * (-len(payload) % 4)))
+        if not isinstance(obj, dict):
+            raise ValueError("invalid trace payload object")
+        env = policy_env()
+        ifaces = resolve_opnsense_interfaces(env.get("DAED_LAN_INTERFACES", "lan"))
+        pf = inspect_pf()
+        table_name = pf.get("direct_table") or ("daed_route4" if linked(env) else "daed_direct")
+
+        def _pf_test(tbl, ip_addr):
+            rc, out, err = run_cmd(["/sbin/pfctl", "-a", "daed", "-t", tbl, "-T", "test", ip_addr], timeout=4)
+            combined = (out or "") + "\n" + (err or "")
+            return rc == 0 and ("1/1 addresses match" in combined or ("match" in combined and "0/1" not in combined))
+
+        res = trace_mod.trace_target(
+            target=str(obj.get("target") or ""),
+            env=env,
+            ifaces=ifaces,
+            db_path=DB_FILE,
+            client_ip=str(obj.get("client_ip") or ""),
+            proto=str(obj.get("proto") or "tcp"),
+            port=int(obj.get("port") or 443),
+            pf_table=table_name,
+            pf_test_fn=_pf_test,
+        )
+    except (ValueError, OSError, RuntimeError, KeyError, sqlite3.Error) as exc:
+        res = {"status": "failed", "error": str(exc)}
+    print(json.dumps(res, ensure_ascii=False))
+    return 0
+
+
 def main():
     cmd = sys.argv[1] if len(sys.argv) > 1 else "telemetry"
+    if cmd == "health":
+        sys.exit(health_action())
+    if cmd in ("sweep-states", "sweep-states-dry"):
+        sys.exit(sweep_states_action(dry_run=(cmd == "sweep-states-dry")))
+    if cmd == "trace-route":
+        sys.exit(trace_route_action(sys.argv[2] if len(sys.argv) == 3 else ""))
     if cmd in ("egress-auto", "egress-refresh", "egress-dry"):
         import daed_egress_probe as probe
         sys.exit(probe.command(_egress_host(), cmd[7:]))

@@ -122,6 +122,25 @@ $.ajax = function(req) {
         Object.assign(data, {status: 'ok', pkg_path: '/tmp/os-daed-remote-fed456.pkg', version: '3.12.0', files: 160, sha256: 'f'.repeat(64)});
     } else if (op === 'lanHosts') {
         Object.assign(data, JSON.parse(JSON.stringify(window.lanHostsPayload)));
+    } else if (op === 'traceRoute') {
+        const body = typeof req.data === 'object' ? req.data : {};
+        window.lastTracePayload = body;
+        Object.assign(data, {
+            status: 'ok',
+            target: body.target || 'openai.com',
+            kind: 'domain',
+            proto: body.proto || 'tcp',
+            port: Number(body.port || 443),
+            verdict: 'daed_rule',
+            verdict_target: 'ai',
+            scope: {client_ip: body.client_ip || '', mode: 'lan', intercepted: true, reason: 'managed_lan'},
+            dns: {kind: 'domain', query: body.target || 'openai.com', resolved_ips: ['104.18.32.47'], dns_hijack: true, upstream: 'googledns', rule_line: 12, rule_summary: 'fallback'},
+            pf: {table: 'daed_route4', any_bypassed: false, all_bypassed: false, ips: [{ip: '104.18.32.47', pf_bypass: false}]},
+            route: {proto: 'tcp', port: 443, matched: true, outbound: 'ai', rule_line: 18, rule_summary: 'domain(suffix:openai.com)'}
+        });
+    } else if (op === 'sweepStates') {
+        window.sweepCalled = (window.sweepCalled || 0) + 1;
+        Object.assign(data, {status: 'ok', dry_run: false, wan_iface: 'pppoe0', wan_ip: '100.64.10.20', un_natted_found: 1, un_natted_killed: 1, old_wan_ip: '', old_wan_killed: false});
     }
     return res;
 };
@@ -269,6 +288,20 @@ def check_features(browser, width, dark):
         assert page.evaluate("window.lastRevertTarget") == "os-daed-3.10.0.pkg"
         expect(page.locator("#du-msg")).to_contain_text("3.10.0")
         fits("#du-panel")
+
+        # 4. Verify 3.13.0 select arrow fix, End-to-End Route Trace & WAN State Sweep
+        for sel_id in ("#du-backup-select", "#dt-proto-port"):
+            bg_img = page.locator(sel_id).evaluate("el => getComputedStyle(el).backgroundImage")
+            assert bg_img == "none", f"{sel_id} backgroundImage must be none, got {bg_img}"
+        page.locator("#dt-target").fill("openai.com")
+        page.locator("#dt-run").click()
+        expect(page.locator("#dt-verdict")).to_be_visible()
+        expect(page.locator("#dt-verdict")).to_contain_text("ai")
+        expect(page.locator("#dt-grid .dt-step")).to_have_count(4)
+        fits("#dt-panel")
+        page.locator("#btn-sweep-states").click()
+        assert page.evaluate("window.sweepCalled") >= 1
+        fits("#pane-diagnose")
 
         assert not errors, errors
         print(f"features UI ({width}px, {'dark' if dark else 'light'}) OK")

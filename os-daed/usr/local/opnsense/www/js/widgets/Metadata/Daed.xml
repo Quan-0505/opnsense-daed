@@ -1,0 +1,27 @@
+<metadata>
+    <Daed>
+        <filename>Daed.js</filename>
+        <endpoints>
+            <endpoint>/api/daed/service/health</endpoint>
+        </endpoints>
+        <translations>
+            <title>Rust DAED</title>
+            <status>Status</status>
+            <version>Version</version>
+            <memory>Memory</memory>
+            <scope>Scope</scope>
+            <tunTraffic>TUN Traffic</tunTraffic>
+            <directTable>Bypass Table</directTable>
+            <watchdog>Watchdog Alerts (24h)</watchdog>
+            <staleStates>Stale WAN States</staleStates>
+            <console>Console</console>
+            <openConsole>Open Rust DAED</openConsole>
+            <running>Running</running>
+            <observe>Observe Only</observe>
+            <standby>Standby</standby>
+            <stopped>Stopped</stopped>
+            <degraded>Degraded</degraded>
+            <noData>Unable to fetch Rust DAED health status</noData>
+        </translations>
+    </Daed>
+</metadata>

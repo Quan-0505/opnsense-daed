@@ -342,4 +342,55 @@ class ServiceController extends ApiMutableServiceControllerBase
         $decoded = json_decode($raw, true);
         return is_array($decoded) ? $decoded : ['status' => 'failed', 'hosts' => [], 'count' => 0];
     }
+
+    public function healthAction()
+    {
+        $backend = new Backend();
+        $raw = trim((string)$backend->configdRun('daed health'));
+        $decoded = json_decode($raw, true);
+        return is_array($decoded) ? $decoded : ['ok' => false, 'level' => 'fail', 'status' => 'unknown'];
+    }
+
+    public function sweepStatesAction()
+    {
+        if (!$this->request->isPost()) {
+            return ['status' => 'failed'];
+        }
+        $dry = (string)($this->request->getPost('dry_run') ?? '0') === '1';
+        $backend = new Backend();
+        $raw = trim((string)$backend->configdRun($dry ? 'daed sweep-states-dry' : 'daed sweep-states'));
+        $decoded = json_decode($raw, true);
+        return is_array($decoded) ? $decoded : ['status' => 'failed'];
+    }
+
+    public function traceRouteAction()
+    {
+        if (!$this->request->isPost()) {
+            return ['status' => 'failed'];
+        }
+        $target = trim((string)($this->request->getPost('target') ?? ''));
+        $clientIp = trim((string)($this->request->getPost('client_ip') ?? ''));
+        $proto = strtolower(trim((string)($this->request->getPost('proto') ?? 'tcp')));
+        $port = (int)($this->request->getPost('port') ?: 443);
+        if (strlen($target) < 1 || strlen($target) > 255) {
+            return ['status' => 'failed', 'error' => 'invalid target'];
+        }
+        if ($clientIp !== '' && !filter_var($clientIp, FILTER_VALIDATE_IP, FILTER_FLAG_IPV4)) {
+            return ['status' => 'failed', 'error' => 'client_ip must be a valid IPv4 address'];
+        }
+        if (!in_array($proto, ['tcp', 'udp'], true)) {
+            $proto = 'tcp';
+        }
+        $port = max(1, min($port, 65535));
+        $param = rtrim(strtr(base64_encode(json_encode([
+            'target' => $target,
+            'client_ip' => $clientIp,
+            'proto' => $proto,
+            'port' => $port,
+        ])), '+/', '-_'), '=');
+        $backend = new Backend();
+        $raw = trim((string)$backend->configdpRun('daed trace-route', [$param]));
+        $decoded = json_decode($raw, true);
+        return is_array($decoded) ? $decoded : ['status' => 'failed', 'error' => 'trace failed'];
+    }
 }
