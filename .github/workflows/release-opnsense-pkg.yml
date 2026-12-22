@@ -1,0 +1,110 @@
+name: Release OPNsense os-daed Package & Static Repo
+
+on:
+  push:
+    tags:
+      - "v*"
+  workflow_dispatch:
+    inputs:
+      version:
+        description: "Package version (defaults to os-daed/usr/local/opnsense/version/daed)"
+        required: false
+        default: ""
+      base_url:
+        description: "Public HTTPS base URL for generated os-daed.conf"
+        required: false
+        default: "https://github.com/Quan-0505/opnsense-daed/releases/latest/download"
+      core_binary_url:
+        description: "Optional HTTPS URL to prebuilt daed-freebsd-amd64"
+        required: false
+        default: ""
+      web_bundle_url:
+        description: "Optional HTTPS URL to matching daed-web.tar.gz"
+        required: false
+        default: ""
+
+permissions:
+  contents: write
+
+jobs:
+  verify-and-package:
+    name: Verify, Package & Generate Static pkg(8) Repo
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Lint and Run Full Unit Test Suite
+        run: |
+          python3 -m py_compile os-daed/usr/local/libexec/daed/*.py scripts/*.py verification/antt/*.py tests/*.py
+          sh -n os-daed/usr/local/etc/rc.d/daed
+          sh -n os-daed/usr/local/libexec/daed/daed-watchdog.sh
+          sh -n scripts/install-opnsense.sh
+          python3 -m unittest discover -s tests -p "test_*.py" -v
+
+      - name: Build Package & Static Repository
+        env:
+          INPUT_VERSION: ${{ github.event.inputs.version }}
+          INPUT_BASE_URL: ${{ github.event.inputs.base_url }}
+          CORE_URL: ${{ github.event.inputs.core_binary_url }}
+          WEB_URL: ${{ github.event.inputs.web_bundle_url }}
+          SOURCE_DATE_EPOCH: "1798012800"
+        run: |
+          set -euo pipefail
+          VER="${INPUT_VERSION:-$(python3 -c 'import json; print(json.load(open("os-daed/usr/local/opnsense/version/daed"))["product_version"])')}"
+          BASE="${INPUT_BASE_URL:-https://github.com/Quan-0505/opnsense-daed/releases/latest/download}"
+          mkdir -p dist
+
+          EXTRA_ARGS=()
+          MODE="full"
+          if [ -n "$CORE_URL" ]; then
+            curl -fLsS --retry 2 "$CORE_URL" -o daed-freebsd-amd64
+            chmod 755 daed-freebsd-amd64
+          elif [ ! -f daed-freebsd-amd64 ]; then
+            EXTRA_ARGS+=(--skip-binary)
+            MODE="dryrun"
+          fi
+          if [ -n "$WEB_URL" ]; then
+            curl -fLsS --retry 2 "$WEB_URL" -o daed-web.tar.gz
+          elif [ ! -f daed-web.tar.gz ]; then
+            EXTRA_ARGS+=(--skip-web)
+            MODE="dryrun"
+          fi
+
+          PKG_NAME="os-daed-${VER}.pkg"
+          if [ "$MODE" = "dryrun" ]; then
+            PKG_NAME="os-daed-${VER}-dryrun.pkg"
+          fi
+
+          python3 scripts/build-opnsense-pkg.py --version "$VER" "${EXTRA_ARGS[@]}" --out "dist/${PKG_NAME}"
+          python3 scripts/build-pkg-repo.py "dist/${PKG_NAME}" --out dist/pkg-repo --base-url "$BASE"
+          (cd dist && sha256sum "${PKG_NAME}" > SHA256SUMS)
+          ls -la dist dist/pkg-repo dist/pkg-repo/freebsd-15-amd64
+          echo "RELEASE_MODE=$MODE" >> "$GITHUB_ENV"
+          echo "PKG_NAME=$PKG_NAME" >> "$GITHUB_ENV"
+
+      - name: Upload Build Artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: os-daed-release-bundle
+          path: |
+            dist/${{ env.PKG_NAME }}
+            dist/SHA256SUMS
+            dist/pkg-repo/
+
+      - name: Publish GitHub Release Assets (Full Tag Builds Only)
+        if: startsWith(github.ref, 'refs/tags/v') && env.RELEASE_MODE == 'full'
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          TAG="${GITHUB_REF#refs/tags/}"
+          if gh release view "$TAG" >/dev/null 2>&1; then
+            gh release upload "$TAG" "dist/${PKG_NAME}" dist/SHA256SUMS dist/pkg-repo/os-daed.conf --clobber
+          else
+            gh release create "$TAG" "dist/${PKG_NAME}" dist/SHA256SUMS dist/pkg-repo/os-daed.conf \
+              --title "os-daed ${TAG}" --generate-notes
+          fi

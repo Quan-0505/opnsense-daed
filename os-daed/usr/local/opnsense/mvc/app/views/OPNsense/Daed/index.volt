@@ -344,14 +344,14 @@
             font-size: 13px;
         }
     }
-    #ds-panel, #dm-panel, #dp-panel, #pane-diagnose .daed-report {
+    #ds-panel, #daed-onboard, #dm-panel, #dp-panel, #pane-diagnose .daed-report {
         --ds-ink: #203143; --ds-muted: #5a6979; --ds-paper: #fff; --ds-back: #f1f4f8;
         --ds-rule: #dfe5ec; --ds-active: #ae420e; --ds-good: #11745b; --ds-error: #ac3426;
         --ds-light: #ecf8f2; --ds-info: #fff3e6; --ds-shadow: rgba(22,39,60,.08);
         padding: 18px 22px; margin: 0 0 18px; border-radius: 13px; background: var(--ds-paper);
         color: var(--ds-ink); border: 1px solid var(--ds-rule); font-size: 14px; line-height: 1.5;
     }
-    #ds-panel.ds-dark, #dm-panel.ds-dark, #dp-panel.ds-dark, #pane-diagnose.ds-dark .daed-report {
+    #ds-panel.ds-dark, #daed-onboard.ds-dark, #dm-panel.ds-dark, #dp-panel.ds-dark, #pane-diagnose.ds-dark .daed-report {
         --ds-ink: #edf4fa; --ds-muted: #b3bfce; --ds-paper: #242b34; --ds-back: #171d25;
         --ds-rule: #414c59; --ds-active: #ffad79; --ds-good: #77dfba; --ds-error: #ff9c8f;
         --ds-light: #15392f; --ds-info: #44301e; --ds-shadow: rgba(0,0,0,.25);
@@ -634,17 +634,74 @@
     #du-panel .du-form {
         display:flex; flex-wrap:wrap; gap:10px; align-items:center; margin-top:12px;
     }
-    #du-panel #du-pkg-path {
-        flex:1 1 240px; min-width:0; max-width:100%; height:36px; padding:6px 10px;
+    #du-panel #du-pkg-path, #du-panel #du-source-url, #du-panel #du-backup-select {
+        flex:1 1 220px; min-width:0; max-width:100%; height:36px; padding:6px 10px;
         border:1px solid var(--ds-rule); border-radius:7px; background:var(--ds-paper); color:var(--ds-ink);
     }
-    #du-panel .btn, #dm-panel .btn { border-radius:7px; min-height:36px; }
-    #du-panel .btn-primary, #dm-panel .btn-primary { background:#b5420b; border-color:#b5420b; color:#fff; }
+    #du-panel .du-subrow {
+        display:flex; flex-wrap:wrap; gap:8px; align-items:center; margin-top:10px;
+        padding-top:10px; border-top:1px solid var(--ds-rule);
+    }
+    #du-panel .du-remote {
+        margin-top:10px; padding:10px 12px; border-radius:8px; background:var(--ds-info); color:var(--ds-ink);
+        display:flex; flex-wrap:wrap; align-items:center; justify-content:space-between; gap:8px; font-size:13px;
+    }
+    #du-panel .du-remote.du-remote-ok { background:var(--ds-light); color:var(--ds-good); }
+    #du-panel .btn, #dm-panel .btn, #daed-onboard .btn { border-radius:7px; min-height:36px; }
+    #du-panel .btn-primary, #dm-panel .btn-primary, #daed-onboard .btn-primary { background:#b5420b; border-color:#b5420b; color:#fff; }
+    #daed-onboard[hidden], #ds-hosts-wrap [hidden] { display:none!important; }
+    #daed-onboard .ob-head { display:flex; align-items:center; justify-content:space-between; flex-wrap:wrap; gap:8px; }
+    #daed-onboard h3 { margin:0; font-size:17px; font-weight:600; color:inherit; }
+    #daed-onboard .ob-steps {
+        display:grid; grid-template-columns:repeat(3,minmax(0,1fr)); gap:10px; margin-top:12px;
+    }
+    #daed-onboard .ob-step {
+        padding:12px; border-radius:9px; background:var(--ds-back); border:1px solid var(--ds-rule);
+        display:flex; flex-direction:column; gap:6px; min-width:0; overflow-wrap:anywhere;
+    }
+    #daed-onboard .ob-step strong { font-size:13px; color:var(--ds-ink); }
+    #daed-onboard .ob-step span { font-size:12px; color:var(--ds-muted); line-height:1.5; }
+    #daed-onboard .ob-step .btn { align-self:flex-start; margin-top:auto; min-height:30px; padding:4px 10px; font-size:12px; }
+    #ds-hosts-wrap {
+        margin-top:12px; padding-top:12px; border-top:1px solid var(--ds-rule);
+    }
+    #ds-hosts-wrap .dh-bar {
+        display:flex; flex-wrap:wrap; align-items:center; justify-content:space-between; gap:8px; margin-bottom:8px;
+    }
+    #ds-hosts-wrap .dh-tools { display:flex; flex-wrap:wrap; gap:6px; align-items:center; flex:1 1 200px; justify-content:flex-end; }
+    #ds-hosts-wrap #ds-host-filter {
+        flex:1 1 140px; max-width:220px; min-width:0; height:32px; padding:4px 9px; font-size:12px;
+        border:1px solid var(--ds-rule); border-radius:7px; background:var(--ds-paper); color:var(--ds-ink);
+    }
+    #ds-hosts-wrap .dh-self-warn {
+        margin-bottom:8px; padding:9px 12px; border-radius:8px; background:var(--ds-info); color:var(--ds-active);
+        display:flex; flex-wrap:wrap; align-items:center; justify-content:space-between; gap:8px; font-size:12px;
+    }
+    #ds-hosts-list {
+        display:flex; flex-wrap:wrap; gap:7px; max-height:152px; overflow-y:auto; padding:2px 0;
+    }
+    #ds-hosts-list .dh-chip {
+        display:inline-flex; align-items:center; gap:6px; padding:4px 9px; border-radius:8px;
+        border:1px solid var(--ds-rule); background:var(--ds-back); color:var(--ds-ink);
+        font-size:12px; line-height:1.35; max-width:100%; cursor:pointer; min-height:30px;
+    }
+    #ds-hosts-list .dh-chip:hover { border-color:var(--ds-active); }
+    #ds-hosts-list .dh-chip.dh-inc { background:var(--ds-light); border-color:var(--ds-good); color:var(--ds-good); }
+    #ds-hosts-list .dh-chip.dh-exc { background:var(--ds-info); border-color:var(--ds-active); color:var(--ds-active); }
+    #ds-hosts-list .dh-chip.dh-self { box-shadow:inset 3px 0 0 var(--ds-active); }
+    #ds-hosts-list .dh-chip small { color:var(--ds-muted); font-family:ui-monospace,SFMono-Regular,Menlo,Consolas,monospace; }
+    #ds-hosts-list .dh-tag {
+        padding:1px 5px; border-radius:4px; font-size:11px; font-weight:600;
+        background:var(--ds-paper); color:var(--ds-active); border:1px solid var(--ds-rule);
+    }
+    @container native-pane (max-width:700px) {
+        #daed-onboard .ob-steps { grid-template-columns:minmax(0,1fr); }
+    }
     @container (max-width:540px) {
-        #du-panel .du-form { flex-direction:column; align-items:stretch; }
-        #du-panel #du-pkg-path { flex:none; width:100%; }
+        #du-panel .du-form, #du-panel .du-subrow { flex-direction:column; align-items:stretch; }
+        #du-panel #du-pkg-path, #du-panel #du-source-url, #du-panel #du-backup-select { flex:none; width:100%; }
         #du-panel .du-actions { width:100%; display:grid; grid-template-columns:minmax(0,1fr); gap:8px; }
-        #du-panel .du-actions .btn, #dm-panel .dm-actions .btn { width:100%; min-height:40px; white-space:normal; }
+        #du-panel .du-actions .btn, #dm-panel .dm-actions .btn, #du-panel .du-subrow .btn { width:100%; min-height:40px; white-space:normal; }
     }
 </style>
 
@@ -696,6 +753,32 @@
 
         <!-- 面板 B：OPNsense 原生「通用设置」（对齐「应用识别 → 通用设置」风格） -->
         <div id="pane-general" role="tabpanel" aria-labelledby="daed-tab-general" style="display: none;">
+            <section class="ds-panel" id="daed-onboard" aria-labelledby="ob-title" hidden>
+                <div class="ob-head">
+                    <div>
+                        <div class="ds-note" id="ob-sub">Rust DAED · 快速上手</div>
+                        <h3 id="ob-title">首次部署 3 步安全启用</h3>
+                    </div>
+                    <button type="button" class="btn btn-default btn-xs" id="ob-dismiss">不再提示</button>
+                </div>
+                <div class="ob-steps">
+                    <div class="ob-step">
+                        <strong id="ob-s1-t">1. 导入节点、订阅或 Linux 备份</strong>
+                        <span id="ob-s1-d">在控制台创建账号并导入订阅或 .dae / .json 配置，当前默认处于「仅观察」模式不会影响现有网络。</span>
+                        <button type="button" class="btn btn-default btn-xs" id="ob-go-console">前往总览控制台</button>
+                    </div>
+                    <div class="ob-step">
+                        <strong id="ob-s2-t">2. 核对接口、迁移与 Unbound</strong>
+                        <span id="ob-s2-d">确认下方受管 LAN 接口；从 Linux 迁入可一键适配接口，并查看体检页中的「本机 Unbound 协同」。</span>
+                        <button type="button" class="btn btn-default btn-xs" id="ob-go-diag">查看 10 项体检</button>
+                    </div>
+                    <div class="ob-step">
+                        <strong id="ob-s3-t">3. 排除管理端并 60s 试运行</strong>
+                        <span id="ob-s3-d">先在下方一键排除当前浏览器管理端，再点击「预检并试运行」，60 秒内未确认将自动回退。</span>
+                        <button type="button" class="btn btn-primary btn-xs" id="ob-go-scope">定位到接管范围</button>
+                    </div>
+                </div>
+            </section>
             <section class="ds-panel" id="ds-panel" aria-labelledby="ds-title">
                 <header class="ds-row">
                     <div class="ds-hgroup">
@@ -716,6 +799,20 @@
                     <label>排除设备 · 沿用原有网关
                         <input type="text" class="form-control daed-mono" id="f-exclude-sources" autocomplete="off" placeholder="IP 或网段，用逗号隔开">
                     </label>
+                </div>
+                <div id="ds-hosts-wrap">
+                    <div class="dh-bar">
+                        <span class="ds-note" id="ds-hosts-title">局域网设备快捷点选（ARP / DHCP）</span>
+                        <div class="dh-tools">
+                            <input type="text" id="ds-host-filter" autocomplete="off" aria-label="筛选局域网设备" placeholder="搜索主机名或 IP">
+                            <button type="button" class="btn btn-default btn-xs" id="ds-host-refresh">刷新设备</button>
+                        </div>
+                    </div>
+                    <div class="dh-self-warn" id="ds-self-warn" hidden>
+                        <span id="ds-self-text"></span>
+                        <button type="button" class="btn btn-primary btn-xs" id="ds-exclude-self">一键排除本机</button>
+                    </div>
+                    <div id="ds-hosts-list"><span class="ds-note">正在读取局域网活跃设备…</span></div>
                 </div>
                 <div class="ds-row ds-metrics">
                     <div><div class="ds-note">近期发现的 IPv4 设备</div><b id="ds-count">—</b></div>
@@ -969,15 +1066,31 @@
                     </div>
                     <span class="du-badge" id="du-badge">就绪</span>
                 </div>
-                <div class="du-status" id="du-msg" role="status" aria-live="polite">支持离线 .pkg 预检试装（180 秒确认窗口），回退时完整保留当前 daed.db 配置。</div>
+                <div class="du-status" id="du-msg" role="status" aria-live="polite">支持浏览器直传、HTTPS 在线检查或本机路径预检试装（180 秒确认窗口），回退时完整保留当前 daed.db 配置。</div>
                 <div class="du-form">
                     <input type="text" id="du-pkg-path" class="daed-mono" autocomplete="off"
-                           aria-label="离线安装包路径" placeholder="/tmp/os-daed-3.11.0.pkg">
+                           aria-label="离线安装包路径" placeholder="/tmp/os-daed-3.12.0.pkg">
+                    <input type="file" id="du-file-input" accept=".pkg" hidden>
                     <div class="du-actions">
+                        <button type="button" class="btn btn-default" id="du-upload-btn"><i class="fa fa-upload"></i> <span id="lbl-du-upload">上传本地 .pkg</span></button>
                         <button type="button" class="btn btn-primary" id="du-start">预检并试装 (180s)</button>
-                        <button type="button" class="btn btn-default" id="du-revert" disabled>回退上一版本</button>
                         <button type="button" class="btn btn-default" id="du-refresh">刷新</button>
                     </div>
+                </div>
+                <div class="du-subrow">
+                    <input type="url" id="du-source-url" class="daed-mono" autocomplete="off"
+                           aria-label="在线更新源 HTTPS 地址" placeholder="留空默认检查 GitHub Releases，或填自建静态 pkg 源 HTTPS URL">
+                    <button type="button" class="btn btn-default" id="du-check-btn"><i class="fa fa-cloud-download"></i> <span id="lbl-du-check">在线检查更新</span></button>
+                </div>
+                <div class="du-remote" id="du-remote-box" hidden>
+                    <span id="du-remote-text"></span>
+                    <button type="button" class="btn btn-primary btn-xs" id="du-fetch-btn" hidden>下载并验签</button>
+                </div>
+                <div class="du-subrow">
+                    <select id="du-backup-select" class="daed-mono" aria-label="已归档历史回退版本" disabled>
+                        <option value="">暂无已归档历史版本</option>
+                    </select>
+                    <button type="button" class="btn btn-default" id="du-revert" disabled>回退上一版本</button>
                 </div>
             </section>
             <section class="daed-report" aria-labelledby="diag-heading">
@@ -1354,7 +1467,7 @@
         if (!appKeys.includes(tabKey)) {
             showTab(tabKey);
             if (tabKey === 'diagnose') runDiagnostics();
-            if (tabKey === 'general') loadMigratePreview(false);
+            if (tabKey === 'general') { loadMigratePreview(false); loadLanHosts(); updateOnboarding(); }
             return;
         }
         var win = connected && appWindow();
@@ -1964,6 +2077,7 @@
     var scopeTimer = null, scopeTick = null, scopeEpoch = 0, planValid = false, settingsReady = false;
     var lastTelemetry = null, generalDirty = false, serviceBusy = false;
     var upgradeBusy = false, upgradeTicket = '', upgradeTick = null, lastUpgrade = null, migrateBusy = false;
+    var remoteUpdateInfo = null, lanHostsCache = [], currentClientIp = '', hostsLoaded = false;
     var scopeButtons = Array.from(document.querySelectorAll('#ds-panel [data-scope]'));
 
     function normalizedList(v) {
@@ -2621,10 +2735,10 @@
         }).fail(function(){scopeFinish('通信中断，无法确认结果。未确认的试运行将自动到期。','ds-bad');});
     }
     scopeButtons.forEach(function(b) {
-        b.addEventListener('click',function(){scopeMode=b.dataset.scope;scopePreview();});
+        b.addEventListener('click',function(){scopeMode=b.dataset.scope;renderLanHosts();updateOnboarding();scopePreview();});
     });
     ['f-include-sources','f-exclude-sources'].forEach(function(id){
-        ds(id).addEventListener('input',function(){scopePreview();});
+        ds(id).addEventListener('input',function(){renderLanHosts();scopePreview();});
     });
     ds('ds-run').addEventListener('click',function(){scopeAction(scopeTicket?'confirm':'trial');});
     ds('ds-cancel').addEventListener('click',function(){scopeAction('revert');});
@@ -2741,6 +2855,7 @@
         ds('dp-panel').classList.toggle('ds-dark',dark);
         ds('pane-diagnose').classList.toggle('ds-dark',dark);
         ds('ds-panel').classList.toggle('ds-dark',dark);
+        if (ds('daed-onboard')) ds('daed-onboard').classList.toggle('ds-dark',dark);
         if (ds('dm-panel')) ds('dm-panel').classList.toggle('ds-dark',dark);
         if (ds('du-panel')) ds('du-panel').classList.toggle('ds-dark',dark);
         ds('dp-values').hidden=!ok;
@@ -3081,10 +3196,39 @@
         lastUpgrade = res;
         clearInterval(upgradeTick);
         var backups = Array.isArray(res.backups) ? res.backups : [];
+        var sel = ds('du-backup-select');
+        if (sel) {
+            var prevVal = sel.value;
+            sel.textContent = '';
+            if (backups.length) {
+                backups.forEach(function(b) {
+                    var fn = b.filename || b.name || '';
+                    if (!fn) return;
+                    var opt = document.createElement('option');
+                    opt.value = fn;
+                    var verLabel = b.version ? ('v' + b.version + ' · ') : '';
+                    var timeLabel = b.mtime ? (' · ' + routeTime(b.mtime)) : '';
+                    opt.textContent = verLabel + fn + timeLabel;
+                    sel.appendChild(opt);
+                });
+                var recFn = (res.recommended_rollback && res.recommended_rollback.filename) || '';
+                if (prevVal && Array.from(sel.options).some(function(o){return o.value===prevVal;})) sel.value = prevVal;
+                else if (recFn && Array.from(sel.options).some(function(o){return o.value===recFn;})) sel.value = recFn;
+            } else {
+                var emptyOpt = document.createElement('option');
+                emptyOpt.value = '';
+                emptyOpt.textContent = T('暂无已归档历史版本', 'No archived rollback packages yet');
+                sel.appendChild(emptyOpt);
+            }
+            sel.disabled = upgradeBusy || !!upgradeTicket || backups.length === 0;
+        }
         var pend = (res.pending && typeof res.pending === 'object') ? res.pending : (res.status === 'pending' && res.id ? res : null);
         if (res.status === 'pending' && pend && pend.id) {
             upgradeTicket = pend.id;
             input.disabled = true;
+            if (ds('du-upload-btn')) ds('du-upload-btn').disabled = true;
+            if (ds('du-check-btn')) ds('du-check-btn').disabled = true;
+            if (sel) sel.disabled = true;
             startBtn.disabled = upgradeBusy;
             startBtn.textContent = T('确认留用新版本','Confirm Upgrade');
             revBtn.disabled = upgradeBusy;
@@ -3108,9 +3252,11 @@
         }
         upgradeTicket = '';
         input.disabled = upgradeBusy;
+        if (ds('du-upload-btn')) ds('du-upload-btn').disabled = upgradeBusy;
+        if (ds('du-check-btn')) ds('du-check-btn').disabled = upgradeBusy;
         startBtn.disabled = upgradeBusy;
         startBtn.textContent = T('预检并试装 (180s)','Preflight & Trial (180s)');
-        revBtn.textContent = T('回退上一版本','Rollback Previous');
+        revBtn.textContent = backups.length > 1 ? T('回退选中版本','Rollback Selected') : T('回退上一版本','Rollback Previous');
         revBtn.disabled = upgradeBusy || backups.length === 0;
         if (backups.length > 0) {
             var rec = (res.recommended_rollback && res.recommended_rollback.filename) || backups[0].filename || backups[0].name || '';
@@ -3124,8 +3270,8 @@
             badge.className = 'du-badge';
             badge.textContent = T('就绪','Ready');
             msg.className = 'du-status';
-            msg.textContent = T('支持离线 .pkg 预检试装（180 秒确认窗口），回退时完整保留当前 daed.db 配置。',
-                'Supports offline .pkg trial upgrades with a 180s auto-rollback window while preserving daed.db.');
+            msg.textContent = T('支持浏览器直传、HTTPS 在线检查或本机路径预检试装（180 秒确认窗口），回退时完整保留当前 daed.db 配置。',
+                'Upload a .pkg, check HTTPS releases, or enter a local path for a 180s protected trial while preserving daed.db.');
         }
     }
 
@@ -3194,9 +3340,11 @@
     function handleUpgradeRevert() {
         if (upgradeBusy) return;
         var isTrial = !!upgradeTicket;
+        var chosenArchive = (!isTrial && ds('du-backup-select')) ? ds('du-backup-select').value : '';
         if (!isTrial) {
-            var ask = T('确定无损回退到上一归档版本吗？当前 daed.db 节点与规则将完整保留。',
-                'Roll back to the previous archived package? Your current daed.db nodes and rules will be preserved.');
+            var ask = hostEn
+                ? ('Roll back to ' + (chosenArchive || 'the previous archived package') + '? Your current daed.db nodes and rules will be preserved.')
+                : ('确定无损回退到 ' + (chosenArchive || '上一归档版本') + ' 吗？当前 daed.db 节点与规则将完整保留。');
             if (!window.confirm(ask)) return;
         }
         upgradeBusy = true;
@@ -3204,7 +3352,8 @@
         var msg = ds('du-msg');
         msg.className = 'du-status du-warn';
         msg.textContent = T('正在回退到上一版本并核对服务就绪…','Rolling back to previous package and verifying readiness…');
-        apiPost('/api/daed/service/upgradeRevert', isTrial ? {target: upgradeTicket} : {}).done(function(res) {
+        var revPayload = isTrial ? {target: upgradeTicket} : (chosenArchive ? {target: chosenArchive} : {});
+        apiPost('/api/daed/service/upgradeRevert', revPayload).done(function(res) {
             if (res && (res.status === 'rolled_back' || res.status === 'restored')) {
                 clearInterval(upgradeTick);
                 upgradeTicket = '';
@@ -3222,6 +3371,265 @@
             msg.className = 'du-status du-err';
             msg.textContent = T('回退请求失败，请重试。','Rollback request failed.');
         }).always(function() { upgradeBusy = false; loadUpgradeStatus(); });
+    }
+
+    function handleUpgradeUpload(file) {
+        if (!file || upgradeBusy || upgradeTicket) return;
+        var msg = ds('du-msg');
+        if (!/^os-daed-[0-9A-Za-z._+,-]+\.pkg$/.test(file.name)) {
+            msg.className = 'du-status du-err';
+            msg.textContent = T('文件名必须符合 os-daed-<版本号>.pkg 格式。', 'Filename must match os-daed-<version>.pkg.');
+            return;
+        }
+        upgradeBusy = true;
+        ds('du-upload-btn').disabled = true;
+        ds('du-start').disabled = true;
+        msg.className = 'du-status du-warn';
+        msg.textContent = hostEn
+            ? ('Uploading ' + file.name + ' and running SHA-256 package verification…')
+            : ('正在上传 ' + file.name + ' 并执行逐文件 SHA-256 验签…');
+        var fd = new FormData();
+        fd.append('pkg', file, file.name);
+        $.ajax({
+            url: '/api/daed/service/upgradeUpload',
+            type: 'POST',
+            data: fd,
+            processData: false,
+            contentType: false,
+            dataType: 'json'
+        }).done(function(res) {
+            if (res && res.status === 'ok' && res.pkg_path) {
+                ds('du-pkg-path').value = res.pkg_path;
+                msg.className = 'du-status du-ok';
+                msg.textContent = hostEn
+                    ? ('Uploaded & verified v' + (res.version || '?') + ' (' + (res.files || 0) + ' files, SHA-256 OK). Click "Preflight & Trial (180s)" to install safely.')
+                    : ('已上传并验签通过 v' + (res.version || '?') + '（' + (res.files || 0) + ' 个文件 SHA-256 全部一致），可直接点击「预检并试装 (180s)」。');
+                showToast(T('安装包上传验签通过','Package uploaded and verified'));
+            } else {
+                msg.className = 'du-status du-err';
+                msg.textContent = (res && (res.error || res.reason)) || T('上传或验签失败，已自动清理暂存文件。','Upload or SHA-256 verification failed.');
+                showToast(msg.textContent, true);
+            }
+        }).fail(function() {
+            msg.className = 'du-status du-err';
+            msg.textContent = T('上传请求失败，请检查文件体积与网络连接。','Upload request failed.');
+        }).always(function() {
+            upgradeBusy = false;
+            if (ds('du-file-input')) ds('du-file-input').value = '';
+            loadUpgradeStatus();
+        });
+    }
+
+    function handleUpgradeCheck() {
+        if (upgradeBusy || upgradeTicket) return;
+        var box = ds('du-remote-box'), txt = ds('du-remote-text'), fetchBtn = ds('du-fetch-btn');
+        var sourceUrl = (ds('du-source-url').value || '').trim();
+        upgradeBusy = true;
+        ds('du-check-btn').disabled = true;
+        box.hidden = false;
+        box.className = 'du-remote';
+        txt.textContent = T('正在通过 HTTPS 检查最新版本…','Checking remote HTTPS source for updates…');
+        fetchBtn.hidden = true;
+        remoteUpdateInfo = null;
+        apiPost('/api/daed/service/upgradeCheck', sourceUrl ? {source_url: sourceUrl} : {}).done(function(res) {
+            if (!res || (res.status !== 'ok' && res.status !== 'no_pkg_asset')) {
+                txt.textContent = (res && (res.error || res.reason)) || T('无法读取远程更新源，请检查网络或 HTTPS 地址。','Failed to query remote update source.');
+                return;
+            }
+            if (res.status === 'no_pkg_asset') {
+                txt.textContent = hostEn
+                    ? ('Latest release v' + (res.latest_version || '?') + ' has no attached .pkg asset yet.')
+                    : ('最新 Release v' + (res.latest_version || '?') + ' 暂未附带 .pkg 资产，请上传本地包或使用静态软件源。');
+                return;
+            }
+            if (!res.update_available) {
+                box.className = 'du-remote du-remote-ok';
+                txt.textContent = hostEn
+                    ? ('Already up to date (installed v' + (res.installed_version || '?') + ', latest v' + (res.latest_version || '?') + ').')
+                    : ('当前已是最新版本（已装 v' + (res.installed_version || '?') + '，远端最新 v' + (res.latest_version || '?') + '）。');
+                return;
+            }
+            remoteUpdateInfo = res;
+            var shaHint = res.expected_sha256 ? (' · SHA-256 ' + res.expected_sha256.slice(0, 12)) : '';
+            txt.textContent = hostEn
+                ? ('New version available: v' + res.latest_version + ' (' + res.filename + shaHint + ')')
+                : ('发现新版本 v' + res.latest_version + '（' + res.filename + shaHint + '）');
+            fetchBtn.hidden = false;
+            fetchBtn.disabled = false;
+        }).fail(function() {
+            txt.textContent = T('检查更新请求失败，请确认路由器可访问 HTTPS 源。','Update check request failed.');
+        }).always(function() {
+            upgradeBusy = false;
+            ds('du-check-btn').disabled = false;
+        });
+    }
+
+    function handleUpgradeFetch() {
+        if (upgradeBusy || upgradeTicket || !remoteUpdateInfo || !remoteUpdateInfo.download_url) return;
+        var box = ds('du-remote-box'), txt = ds('du-remote-text'), fetchBtn = ds('du-fetch-btn'), msg = ds('du-msg');
+        upgradeBusy = true;
+        fetchBtn.disabled = true;
+        ds('du-check-btn').disabled = true;
+        txt.textContent = T('正在下载远程 .pkg 并核对 SHA-256 摘要…','Downloading remote .pkg and verifying SHA-256…');
+        apiPost('/api/daed/service/upgradeFetch', {
+            download_url: remoteUpdateInfo.download_url,
+            expected_sha256: remoteUpdateInfo.expected_sha256 || ''
+        }).done(function(res) {
+            if (res && res.status === 'ok' && res.pkg_path) {
+                ds('du-pkg-path').value = res.pkg_path;
+                box.className = 'du-remote du-remote-ok';
+                txt.textContent = hostEn
+                    ? ('Downloaded & verified v' + (res.version || '?') + ' -> ' + res.pkg_path)
+                    : ('已下载并验签通过 v' + (res.version || '?') + '，已自动填入暂存路径。');
+                fetchBtn.hidden = true;
+                msg.className = 'du-status du-ok';
+                msg.textContent = hostEn
+                    ? ('Remote package v' + (res.version || '?') + ' is verified and staged. Click "Preflight & Trial (180s)" to upgrade safely.')
+                    : ('远端包 v' + (res.version || '?') + ' 验签通过并已暂存，可直接点击「预检并试装 (180s)」。');
+                showToast(T('远端安装包下载验签完成','Remote package downloaded and verified'));
+            } else {
+                txt.textContent = (res && (res.error || res.reason)) || T('下载或 SHA-256 校验失败，已丢弃文件。','Download or SHA-256 verification failed.');
+                fetchBtn.disabled = false;
+            }
+        }).fail(function() {
+            txt.textContent = T('下载请求失败，请检查网络连接。','Download request failed.');
+            fetchBtn.disabled = false;
+        }).always(function() {
+            upgradeBusy = false;
+            ds('du-check-btn').disabled = false;
+        });
+    }
+
+    function parseListEntries(val) {
+        return String(val || '').trim().split(/[,;\s]+/).filter(Boolean);
+    }
+
+    function listContainsIp(val, ip) {
+        var list = parseListEntries(val);
+        return list.indexOf(ip) >= 0 || list.indexOf(ip + '/32') >= 0;
+    }
+
+    function toggleIpInInput(inputId, ip) {
+        var el = ds(inputId);
+        if (!el || el.disabled) return;
+        var list = parseListEntries(el.value);
+        var cidr = ip + '/32';
+        var exists = list.indexOf(ip) >= 0 || list.indexOf(cidr) >= 0;
+        var next = exists
+            ? list.filter(function(item) { return item !== ip && item !== cidr; })
+            : list.concat([cidr]);
+        el.value = next.join(', ');
+        renderLanHosts();
+        scopePreview();
+    }
+
+    function renderLanHosts() {
+        var box = ds('ds-hosts-list'), warnBox = ds('ds-self-warn'), warnText = ds('ds-self-text');
+        if (!box) return;
+        var q = (ds('ds-host-filter') ? ds('ds-host-filter').value : '').trim().toLowerCase();
+        var incVal = ds('f-include-sources').value;
+        var excVal = ds('f-exclude-sources').value;
+        var selfAtRisk = !!currentClientIp && !listContainsIp(excVal, currentClientIp) &&
+            (scopeMode === 'lan' || (scopeMode === 'selected' && listContainsIp(incVal, currentClientIp)));
+        if (warnBox && warnText) {
+            warnBox.hidden = !selfAtRisk;
+            if (selfAtRisk) {
+                warnText.textContent = hostEn
+                    ? ('Current admin client (' + currentClientIp + ') is not excluded yet. Exclude it first so trials never disrupt your management session.')
+                    : ('当前访问本页面的管理端（' + currentClientIp + '）尚未排除，建议先一键排除，确保试运行期间不断开管理通道。');
+            }
+        }
+        if (!hostsLoaded) return;
+        var items = lanHostsCache.filter(function(h) {
+            if (!q) return true;
+            return (h.hostname || '').toLowerCase().indexOf(q) >= 0 ||
+                (h.ip || '').toLowerCase().indexOf(q) >= 0 ||
+                (h.mac || '').toLowerCase().indexOf(q) >= 0;
+        });
+        box.textContent = '';
+        if (!items.length) {
+            var empty = document.createElement('span');
+            empty.className = 'ds-note';
+            empty.textContent = lanHostsCache.length
+                ? T('没有匹配当前搜索词的局域网设备。', 'No LAN hosts match your filter.')
+                : T('暂未发现局域网活跃 IPv4 设备，可随时点击刷新。', 'No active LAN IPv4 hosts discovered yet.');
+            box.appendChild(empty);
+            return;
+        }
+        items.slice(0, 64).forEach(function(h) {
+            var inExc = listContainsIp(excVal, h.ip);
+            var inInc = scopeMode === 'selected' && listContainsIp(incVal, h.ip);
+            var btn = document.createElement('button');
+            btn.type = 'button';
+            btn.className = 'dh-chip' + (inExc ? ' dh-exc' : (inInc ? ' dh-inc' : '')) + (h.is_current_client ? ' dh-self' : '');
+            btn.dataset.hostIp = h.ip;
+            var primary = document.createElement('span');
+            primary.textContent = h.hostname || h.ip;
+            btn.appendChild(primary);
+            if (h.hostname) {
+                var sub = document.createElement('small');
+                sub.textContent = h.ip;
+                btn.appendChild(sub);
+            }
+            if (h.is_current_client) {
+                var selfTag = document.createElement('span');
+                selfTag.className = 'dh-tag';
+                selfTag.textContent = T('本机', 'This Device');
+                btn.appendChild(selfTag);
+            }
+            if (inExc) {
+                var excTag = document.createElement('span');
+                excTag.className = 'dh-tag';
+                excTag.textContent = T('已排除', 'Excluded');
+                btn.appendChild(excTag);
+            } else if (inInc) {
+                var incTag = document.createElement('span');
+                incTag.className = 'dh-tag';
+                incTag.textContent = T('已指定', 'Included');
+                btn.appendChild(incTag);
+            }
+            btn.title = scopeMode === 'selected'
+                ? T('点击切换「指定设备」，按住 Shift 点击切换「排除名单」', 'Click to toggle Included; Shift+Click to toggle Excluded')
+                : T('点击加入或移出「排除名单」', 'Click to add/remove from Excluded hosts');
+            btn.addEventListener('click', function(ev) {
+                if (scopeMode === 'selected' && !ev.shiftKey && !h.is_current_client) {
+                    toggleIpInInput('f-include-sources', h.ip);
+                } else if (scopeMode !== 'observe') {
+                    toggleIpInInput('f-exclude-sources', h.ip);
+                } else {
+                    showToast(T('请先切换到「指定设备」或「全部 LAN」模式再点选设备。', 'Switch to Selected Hosts or All LAN first to pick devices.'));
+                }
+            });
+            box.appendChild(btn);
+        });
+    }
+
+    function loadLanHosts() {
+        var box = ds('ds-hosts-list');
+        if (!box) return;
+        apiGet('/api/daed/service/lanHosts').done(function(res) {
+            hostsLoaded = true;
+            if (res && res.status === 'ok' && Array.isArray(res.hosts)) {
+                lanHostsCache = res.hosts;
+                currentClientIp = res.current_client_ip || '';
+            } else {
+                lanHostsCache = [];
+            }
+            renderLanHosts();
+        }).fail(function() {
+            hostsLoaded = true;
+            lanHostsCache = [];
+            renderLanHosts();
+        });
+    }
+
+    function updateOnboarding() {
+        var card = ds('daed-onboard');
+        if (!card) return;
+        var dismissed = false;
+        try { dismissed = window.localStorage.getItem('daed_onboard_dismissed') === '1'; } catch (e) {}
+        var isNew = scopeMode === 'observe' || (lastTelemetry && lastTelemetry.status === 'standby');
+        card.hidden = dismissed || !isNew;
     }
 
     hostTabs.forEach(function(tab, index) {
@@ -3356,6 +3764,27 @@
     ds('du-start').addEventListener('click', handleUpgradeStartOrConfirm);
     ds('du-revert').addEventListener('click', handleUpgradeRevert);
     ds('du-refresh').addEventListener('click', loadUpgradeStatus);
+    ds('du-upload-btn').addEventListener('click', function() { if (ds('du-file-input')) ds('du-file-input').click(); });
+    ds('du-file-input').addEventListener('change', function() {
+        if (this.files && this.files[0]) handleUpgradeUpload(this.files[0]);
+    });
+    ds('du-check-btn').addEventListener('click', handleUpgradeCheck);
+    ds('du-fetch-btn').addEventListener('click', handleUpgradeFetch);
+    ds('ds-host-filter').addEventListener('input', renderLanHosts);
+    ds('ds-host-refresh').addEventListener('click', loadLanHosts);
+    ds('ds-exclude-self').addEventListener('click', function() {
+        if (currentClientIp) toggleIpInInput('f-exclude-sources', currentClientIp);
+    });
+    ds('ob-dismiss').addEventListener('click', function() {
+        ds('daed-onboard').hidden = true;
+        try { window.localStorage.setItem('daed_onboard_dismissed', '1'); } catch (e) {}
+    });
+    ds('ob-go-console').addEventListener('click', function() { activateTab('overview'); });
+    ds('ob-go-diag').addEventListener('click', function() { activateTab('diagnose'); });
+    ds('ob-go-scope').addEventListener('click', function() {
+        ds('ds-panel').scrollIntoView({block: 'center'});
+        ds('ds-run').focus({preventScroll: true});
+    });
 
     var i18nStaticCache = null;
     function applyHostLocale() {
@@ -3400,13 +3829,34 @@
             ['dr-title', 'ChinaRoute 联动', 'ChinaRoute Sync'],
             ['du-title', '受保护升级与版本回退', 'Safe Upgrade & Rollback'],
             ['du-lead', '试装前自动归档原包与数据库，超时未确认或核心就绪失败自动秒级回滚。', 'Archives current package & DB before trial; auto-rolls back on timeout or readiness failure.'],
+            ['lbl-du-upload', '上传本地 .pkg', 'Upload .pkg'],
+            ['lbl-du-check', '在线检查更新', 'Check Updates'],
+            ['du-fetch-btn', '下载并验签', 'Download & Verify'],
             ['du-refresh', '刷新', 'Refresh'],
+            ['ds-hosts-title', '局域网设备快捷点选（ARP / DHCP）', 'Quick LAN Host Picker (ARP / DHCP)'],
+            ['ds-host-refresh', '刷新设备', 'Refresh Hosts'],
+            ['ds-exclude-self', '一键排除本机', 'Exclude This Device'],
+            ['ob-sub', 'Rust DAED · 快速上手', 'Rust DAED · Quick Start'],
+            ['ob-title', '首次部署 3 步安全启用', '3-Step Safe First-Time Setup'],
+            ['ob-dismiss', '不再提示', 'Dismiss'],
+            ['ob-s1-t', '1. 导入节点、订阅或 Linux 备份', '1. Import Nodes, Subscriptions or Linux Backup'],
+            ['ob-s1-d', '在控制台创建账号并导入订阅或 .dae / .json 配置，当前默认处于「仅观察」模式不会影响现有网络。', 'Create your console account and import subscriptions or a .dae / .json backup while Observe mode keeps traffic untouched.'],
+            ['ob-go-console', '前往总览控制台', 'Open Overview Console'],
+            ['ob-s2-t', '2. 核对接口、迁移与 Unbound', '2. Verify Interfaces, Migration & Unbound'],
+            ['ob-s2-d', '确认下方受管 LAN 接口；从 Linux 迁入可一键适配接口，并查看体检页中的「本机 Unbound 协同」。', 'Confirm managed LAN interfaces below, run Linux config adaptation if migrating, and check Local Unbound Coordination.'],
+            ['ob-go-diag', '查看 10 项体检', 'Open Diagnostics'],
+            ['ob-s3-t', '3. 排除管理端并 60s 试运行', '3. Exclude Admin Host & Run 60s Trial'],
+            ['ob-s3-d', '先在下方一键排除当前浏览器管理端，再点击「预检并试运行」，60 秒内未确认将自动回退。', 'Exclude your current browser host first, then run a 60s scope trial with automatic rollback if unconfirmed.'],
+            ['ob-go-scope', '定位到接管范围', 'Jump to Scope'],
             ['nic-heading', '网卡与硬件卸载', 'NICs & Hardware Offload']
         ];
         texts.forEach(function(item) {
             var el = ds(item[0]);
             if (el) el.textContent = hostEn ? item[2] : item[1];
         });
+        if (ds('ds-host-filter')) ds('ds-host-filter').placeholder = T('搜索主机名或 IP', 'Filter hostname or IP');
+        if (ds('du-source-url')) ds('du-source-url').placeholder = T('留空默认检查 GitHub Releases，或填自建静态 pkg 源 HTTPS URL', 'Leave blank for GitHub Releases, or enter a custom HTTPS pkg repo URL');
+        renderLanHosts();
         scopeButtons.forEach(function(b) {
             var label = scopeText(b.dataset.scope);
             if (label) b.textContent = label;

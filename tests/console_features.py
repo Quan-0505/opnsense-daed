@@ -16,11 +16,24 @@ window.migrateState = {
 };
 window.upgradeState = {
     status: 'idle',
-    installed_version: '3.10.0',
+    installed_version: '3.11.0',
     pending: null,
     rollback_available: true,
-    recommended_rollback: {filename: 'os-daed-3.10.0-prev.pkg', version: '3.10.0', bytes: 14500000},
-    backups: [{filename: 'os-daed-3.10.0-prev.pkg', version: '3.10.0', bytes: 14500000, mtime: Math.floor(Date.now()/1000) - 600}]
+    recommended_rollback: {filename: 'os-daed-3.11.0-prev.pkg', version: '3.11.0', bytes: 14500000},
+    backups: [
+        {filename: 'os-daed-3.11.0-prev.pkg', version: '3.11.0', bytes: 14500000, mtime: Math.floor(Date.now()/1000) - 600},
+        {filename: 'os-daed-3.10.0.pkg', version: '3.10.0', bytes: 14200000, mtime: Math.floor(Date.now()/1000) - 7200}
+    ]
+};
+window.lanHostsPayload = {
+    status: 'ok',
+    current_client_ip: '192.0.2.10',
+    count: 3,
+    hosts: [
+        {ip: '192.0.2.10', cidr: '192.0.2.10/32', hostname: 'Admin-Workstation', mac: 'aa:bb:cc:dd:ee:10', iface: 'vtnet1', online: true, source: 'dhcp', is_current_client: true},
+        {ip: '192.0.2.20', cidr: '192.0.2.20/32', hostname: 'NAS-Main', mac: 'aa:bb:cc:dd:ee:20', iface: 'vtnet1', online: true, source: 'static', is_current_client: false},
+        {ip: '192.0.2.35', cidr: '192.0.2.35/32', hostname: 'AppleTV', mac: 'aa:bb:cc:dd:ee:35', iface: 'vtnet1', online: true, source: 'arp', is_current_client: false}
+    ]
 };
 const baseAjax = $.ajax;
 $.ajax = function(req) {
@@ -80,15 +93,35 @@ $.ajax = function(req) {
         };
         Object.assign(data, {status: 'confirmed', version: '3.11.0'});
     } else if (op === 'upgradeRevert') {
+        const body = JSON.parse(req.data || '{}');
+        window.lastRevertTarget = body.target || '';
+        const targetVer = (window.lastRevertTarget.indexOf('3.10.0') >= 0) ? '3.10.0' : '3.11.0';
         window.upgradeState = {
             status: 'idle',
-            installed_version: '3.10.0',
+            installed_version: targetVer,
             pending: null,
             rollback_available: true,
             recommended_rollback: window.upgradeState.backups[0],
             backups: window.upgradeState.backups
         };
-        Object.assign(data, {status: 'rolled_back', restored_version: '3.10.0', package: 'os-daed-3.10.0.pkg'});
+        Object.assign(data, {status: 'rolled_back', restored_version: targetVer, package: window.lastRevertTarget || 'os-daed-3.11.0-prev.pkg'});
+    } else if (op === 'upgradeUpload') {
+        Object.assign(data, {status: 'ok', pkg_path: '/tmp/os-daed-upload-abc123.pkg', version: '3.12.0', files: 160, sha256: 'a'.repeat(64)});
+    } else if (op === 'upgradeCheck') {
+        Object.assign(data, {
+            status: 'ok',
+            source_type: 'github_release',
+            installed_version: '3.11.0',
+            latest_version: '3.12.0',
+            update_available: true,
+            filename: 'os-daed-3.12.0.pkg',
+            download_url: 'https://github.com/Quan-0505/opnsense-daed/releases/download/v3.12.0/os-daed-3.12.0.pkg',
+            expected_sha256: 'f'.repeat(64)
+        });
+    } else if (op === 'upgradeFetch') {
+        Object.assign(data, {status: 'ok', pkg_path: '/tmp/os-daed-remote-fed456.pkg', version: '3.12.0', files: 160, sha256: 'f'.repeat(64)});
+    } else if (op === 'lanHosts') {
+        Object.assign(data, JSON.parse(JSON.stringify(window.lanHostsPayload)));
     }
     return res;
 };
@@ -152,9 +185,29 @@ def check_features(browser, width, dark):
         )
         expect(page.locator("#srv-label")).to_have_text("Running")
 
-        # 2. Verify Linux config migration detection & one-click apply in General tab
+        # 2. Verify 3-step onboarding card, LAN host picker with self-lockout warning, and Linux config migration
         page.locator("#daed-tab-general").click()
         expect(page.locator("#ds-title")).to_have_text("Interception Scope")
+        onboard = page.locator("#daed-onboard")
+        expect(onboard).to_be_visible()
+        expect(page.locator("#ob-title")).to_have_text("3-Step Safe First-Time Setup")
+        fits("#daed-onboard")
+        page.locator("#ob-dismiss").click()
+        expect(onboard).to_be_hidden()
+
+        # LAN host picker: current admin device is first and triggers lockout warning on All LAN
+        expect(page.locator("#ds-hosts-list .dh-chip").first).to_contain_text("Admin-Workstation")
+        expect(page.locator("#ds-hosts-list .dh-chip").first).to_contain_text("This Device")
+        page.locator('#ds-panel [data-scope="lan"]').click()
+        expect(page.locator("#ds-self-warn")).to_be_visible()
+        page.locator("#ds-exclude-self").click()
+        expect(page.locator("#ds-self-warn")).to_be_hidden()
+        expect(page.locator("#f-exclude-sources")).to_have_value("192.0.2.10/32")
+        page.locator("#ds-host-filter").fill("NAS")
+        expect(page.locator("#ds-hosts-list .dh-chip")).to_have_count(1)
+        page.locator("#ds-host-filter").fill("")
+        fits("#ds-panel")
+
         dm = page.locator("#dm-panel")
         expect(dm).to_be_visible()
         expect(page.locator("#dm-title")).to_have_text("Linux Config Migration")
@@ -168,16 +221,32 @@ def check_features(browser, width, dark):
         expect(page.locator("#dm-badge")).to_have_text("FreeBSD Ready")
         fits("#dm-panel")
 
-        # 3. Verify Safe Upgrade & Rollback + Local Unbound check in Diagnostics tab
+        # 3. Verify Upload .pkg, Remote Update Check & Fetch, Safe Upgrade & Dropdown Rollback
         page.locator("#daed-tab-diagnose").click()
         expect(page.locator("#du-title")).to_have_text("Safe Upgrade & Rollback")
         expect(page.locator("#diag-tbody")).to_contain_text("Local Unbound Coordination")
         expect(page.locator("#du-badge")).to_contain_text("Rollback Ready")
         expect(page.locator("#du-revert")).to_be_enabled()
+        expect(page.locator("#du-backup-select option")).to_have_count(2)
         fits("#pane-diagnose")
         fits("#du-panel")
 
-        page.locator("#du-pkg-path").fill("/tmp/os-daed-3.11.0.pkg")
+        # Browser direct upload (.pkg)
+        page.locator("#du-file-input").set_input_files({
+            "name": "os-daed-3.12.0.pkg",
+            "mimeType": "application/octet-stream",
+            "buffer": b"fake-pkg-bytes" * 64,
+        })
+        expect(page.locator("#du-pkg-path")).to_have_value("/tmp/os-daed-upload-abc123.pkg")
+
+        # Remote HTTPS check & download
+        page.locator("#du-check-btn").click()
+        expect(page.locator("#du-remote-box")).to_be_visible()
+        expect(page.locator("#du-remote-text")).to_contain_text("3.12.0")
+        page.locator("#du-fetch-btn").click()
+        expect(page.locator("#du-pkg-path")).to_have_value("/tmp/os-daed-remote-fed456.pkg")
+        fits("#du-panel")
+
         page.locator("#du-start").click()
         expect(page.locator("#du-badge")).to_contain_text("Trial")
         expect(page.locator("#du-start")).to_have_text("Confirm Upgrade")
@@ -191,11 +260,13 @@ def check_features(browser, width, dark):
         expect(page.locator("#du-start")).to_have_text("确认留用新版本")
         fits("#du-panel")
 
-        # Confirm upgrade, then test one-click rollback
+        # Confirm upgrade, then select specific archived 3.10.0 package from dropdown and rollback
         page.locator("#du-start").click()
         expect(page.locator(".page-content-head h1 > #daed-product-version")).to_have_text("v3.11.0")
         expect(page.locator("#du-revert")).to_be_enabled()
+        page.locator("#du-backup-select").select_option("os-daed-3.10.0.pkg")
         page.locator("#du-revert").click()
+        assert page.evaluate("window.lastRevertTarget") == "os-daed-3.10.0.pkg"
         expect(page.locator("#du-msg")).to_contain_text("3.10.0")
         fits("#du-panel")
 

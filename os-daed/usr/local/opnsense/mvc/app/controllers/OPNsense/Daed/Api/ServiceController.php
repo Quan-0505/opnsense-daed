@@ -246,4 +246,100 @@ class ServiceController extends ApiMutableServiceControllerBase
         $decoded = json_decode($raw, true);
         return is_array($decoded) ? $decoded : ['status' => 'failed', 'items' => []];
     }
+
+    public function upgradeUploadAction()
+    {
+        if (!$this->request->isPost() || !$this->request->hasFiles()) {
+            return ['status' => 'failed', 'error' => 'missing uploaded .pkg file'];
+        }
+        $files = $this->request->getUploadedFiles();
+        if (empty($files)) {
+            return ['status' => 'failed', 'error' => 'no file received'];
+        }
+        $file = $files[0];
+        $origName = basename((string)$file->getName());
+        $size = (int)$file->getSize();
+        if (!preg_match('/^os-daed-[0-9A-Za-z._+,-]{1,48}\.pkg$/D', $origName)) {
+            return ['status' => 'failed', 'error' => 'filename must match os-daed-<version>.pkg'];
+        }
+        if ($size < 512 || $size > 64 * 1024 * 1024) {
+            return ['status' => 'failed', 'error' => 'package file size must be between 512 B and 64 MiB'];
+        }
+        $existing = glob('/tmp/os-daed-upload-*.pkg') ?: [];
+        if (count($existing) >= 3) {
+            usort($existing, function ($a, $b) {
+                return filemtime($b) <=> filemtime($a);
+            });
+            foreach (array_slice($existing, 2) as $old) {
+                @unlink($old);
+            }
+        }
+        $dest = '/tmp/os-daed-upload-' . bin2hex(random_bytes(6)) . '.pkg';
+        if (!$file->moveTo($dest)) {
+            return ['status' => 'failed', 'error' => 'failed to stage uploaded package'];
+        }
+        @chmod($dest, 0600);
+        $backend = new Backend();
+        $raw = trim((string)$backend->configdpRun('daed upgrade-inspect', [$dest]));
+        $decoded = json_decode($raw, true);
+        if (!is_array($decoded) || ($decoded['status'] ?? '') !== 'ok') {
+            @unlink($dest);
+            return is_array($decoded) ? $decoded : ['status' => 'failed', 'error' => 'package integrity check failed'];
+        }
+        return $decoded;
+    }
+
+    public function upgradeCheckAction()
+    {
+        if (!$this->request->isPost()) {
+            return ['status' => 'failed'];
+        }
+        $sourceUrl = trim((string)($this->request->getPost('source_url') ?? ''));
+        if ($sourceUrl !== '' && (strlen($sourceUrl) > 1024 || !preg_match('/^https:\/\/\S+$/D', $sourceUrl))) {
+            return ['status' => 'failed', 'error' => 'source URL must start with https://'];
+        }
+        $param = '';
+        if ($sourceUrl !== '') {
+            $param = rtrim(strtr(base64_encode(json_encode(['source_url' => $sourceUrl])), '+/', '-_'), '=');
+        }
+        $backend = new Backend();
+        $raw = trim((string)$backend->configdpRun('daed upgrade-check', [$param]));
+        $decoded = json_decode($raw, true);
+        return is_array($decoded) ? $decoded : ['status' => 'failed', 'error' => 'unable to query remote update source'];
+    }
+
+    public function upgradeFetchAction()
+    {
+        if (!$this->request->isPost()) {
+            return ['status' => 'failed'];
+        }
+        $dlUrl = trim((string)($this->request->getPost('download_url') ?? ''));
+        $sha = trim((string)($this->request->getPost('expected_sha256') ?? ''));
+        if (strlen($dlUrl) < 12 || strlen($dlUrl) > 1024 || !preg_match('/^https:\/\/\S+$/D', $dlUrl)) {
+            return ['status' => 'failed', 'error' => 'invalid HTTPS download URL'];
+        }
+        if ($sha !== '' && !preg_match('/^[0-9a-fA-F]{64}$/D', $sha)) {
+            return ['status' => 'failed', 'error' => 'invalid SHA-256 digest'];
+        }
+        $param = rtrim(strtr(base64_encode(json_encode([
+            'download_url' => $dlUrl,
+            'expected_sha256' => strtolower($sha),
+        ])), '+/', '-_'), '=');
+        $backend = new Backend();
+        $raw = trim((string)$backend->configdpRun('daed upgrade-fetch', [$param]));
+        $decoded = json_decode($raw, true);
+        return is_array($decoded) ? $decoded : ['status' => 'failed', 'error' => 'failed to download or verify remote package'];
+    }
+
+    public function lanHostsAction()
+    {
+        $clientIp = trim((string)($_SERVER['REMOTE_ADDR'] ?? ''));
+        if (!filter_var($clientIp, FILTER_VALIDATE_IP, FILTER_FLAG_IPV4)) {
+            $clientIp = '';
+        }
+        $backend = new Backend();
+        $raw = trim((string)$backend->configdpRun('daed lan-hosts', [$clientIp]));
+        $decoded = json_decode($raw, true);
+        return is_array($decoded) ? $decoded : ['status' => 'failed', 'hosts' => [], 'count' => 0];
+    }
 }

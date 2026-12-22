@@ -7,14 +7,20 @@ live SQLite database (daed.db) across both upgrades and rollbacks.
 """
 from contextlib import contextmanager
 import hashlib
+import ipaddress
 import json
 import os
 from pathlib import Path
 import re
+import socket
+import ssl
 import subprocess
 import sys
 import tarfile
 import time
+import urllib.error
+import urllib.parse
+import urllib.request
 
 try:
     import fcntl
@@ -36,6 +42,10 @@ EXEC_TARGETS = (
     "/usr/local/libexec/daed/daed-watchdog.sh",
 )
 DEFAULT_UPGRADE_TIMEOUT = 180
+DEFAULT_RELEASE_SOURCE = "https://api.github.com/repos/Quan-0505/opnsense-daed/releases/latest"
+MAX_REMOTE_PKG_BYTES = 64 * 1024 * 1024
+SHA256_LINE_RE = re.compile(r"^([0-9a-fA-F]{64})\s+\*?(\S+)$")
+PKG_VER_RE = re.compile(r"os-daed-([0-9][0-9A-Za-z._+,-]{0,48})\.pkg$")
 
 
 def _clean_volt_cache():
@@ -459,3 +469,208 @@ def expire_daemon(host, ticket):
     except Exception:
         return 1
     return 0
+
+
+def _version_tuple(raw):
+    text = str(raw or "").strip().lstrip("vV")
+    parts = [int(p) for p in re.findall(r"\d+", text.split("-", 1)[0])]
+    while len(parts) < 3:
+        parts.append(0)
+    pre = 0 if "-" in text else 1
+    return tuple(parts[:4]) + (pre,)
+
+
+def _validate_https_url(raw_url):
+    url = str(raw_url or "").strip()
+    if not url or len(url) > 1024 or any(c in url for c in ("\x00", "\n", "\r", " ")):
+        raise ValueError("invalid HTTPS URL")
+    parsed = urllib.parse.urlparse(url)
+    if parsed.scheme != "https" or not parsed.hostname:
+        raise ValueError("only HTTPS remote update sources are allowed")
+    host = parsed.hostname.lower()
+    if host in ("localhost", "localhost.localdomain") or host.endswith(".local"):
+        raise ValueError("loopback or local hostnames are rejected")
+    try:
+        ip = ipaddress.ip_address(host)
+        if ip.is_loopback or ip.is_link_local or ip.is_multicast or ip.is_unspecified:
+            raise ValueError("unsafe IP literal in update URL")
+    except ValueError as exc:
+        if "unsafe IP literal" in str(exc):
+            raise
+    return url
+
+
+def _https_fetch_bytes(url, max_bytes=2 * 1024 * 1024, timeout=20, opener=None):
+    safe_url = _validate_https_url(url)
+    req = urllib.request.Request(
+        safe_url,
+        headers={
+            "User-Agent": "os-daed-opnsense-updater/3.12",
+            "Accept": "application/vnd.github+json, text/plain, application/octet-stream, */*",
+        },
+    )
+    ctx = ssl.create_default_context()
+    cafile = "/usr/local/share/certs/ca-root-nss.crt"
+    if Path(cafile).is_file():
+        ctx.load_verify_locations(cafile=cafile)
+    fetch_fn = opener if opener is not None else (lambda r, t: urllib.request.urlopen(r, timeout=t, context=ctx))
+    with fetch_fn(req, timeout) as resp:
+        buf = bytearray()
+        while True:
+            chunk = resp.read(65536)
+            if not chunk:
+                break
+            if len(buf) + len(chunk) > max_bytes:
+                raise ValueError("remote response exceeds maximum allowed size")
+            buf.extend(chunk)
+    return bytes(buf)
+
+
+def _parse_sha256sums(text):
+    mapping = {}
+    for line in (text or "").splitlines():
+        m = SHA256_LINE_RE.match(line.strip())
+        if m:
+            digest = m.group(1).lower()
+            rel = m.group(2).lstrip("./")
+            mapping[rel] = digest
+            mapping[Path(rel).name] = digest
+    return mapping
+
+
+def inspect_staged_pkg(pkg_path, allowed_dirs=ALLOWED_STAGE_DIRS):
+    """Validate an uploaded or locally staged .pkg with strict per-file SHA-256 verification."""
+    resolved = validate_stage_path(pkg_path, allowed_dirs=allowed_dirs)
+    meta = inspect_pkg_archive(resolved, verify_checksums=True)
+    meta["status"] = "ok"
+    meta["pkg_path"] = str(resolved)
+    return meta
+
+
+def check_remote_update(host, source_url="", opener=None):
+    """Check GitHub Releases API or a static FreeBSD pkg repo for a newer os-daed package."""
+    cur = installed_version(host)
+    url = _validate_https_url(source_url or DEFAULT_RELEASE_SOURCE)
+    parsed = urllib.parse.urlparse(url)
+
+    if parsed.hostname == "api.github.com" or url.endswith(".json"):
+        raw = _https_fetch_bytes(url, max_bytes=1024 * 1024, timeout=15, opener=opener)
+        data = json.loads(raw.decode("utf-8"))
+        tag = str(data.get("tag_name") or "").lstrip("vV")
+        assets = data.get("assets") or []
+        pkg_asset = None
+        sums_asset = None
+        for asset in assets:
+            name = str(asset.get("name") or "")
+            if PKG_VER_RE.fullmatch(name):
+                pkg_asset = asset
+            elif name.upper() in ("SHA256SUMS", "SHA256SUMS.TXT"):
+                sums_asset = asset
+        if not pkg_asset or not pkg_asset.get("browser_download_url"):
+            return {
+                "status": "no_pkg_asset",
+                "installed_version": cur,
+                "latest_version": tag,
+                "update_available": False,
+                "release_url": str(data.get("html_url") or ""),
+                "source_type": "github_release",
+            }
+        filename = str(pkg_asset["name"])
+        m_ver = PKG_VER_RE.fullmatch(filename)
+        latest = m_ver.group(1) if m_ver else tag
+        expected_sha = ""
+        digest_field = str(pkg_asset.get("digest") or "")
+        if digest_field.startswith("sha256:") and re.fullmatch(r"[0-9a-fA-F]{64}", digest_field[7:]):
+            expected_sha = digest_field[7:].lower()
+        elif sums_asset and sums_asset.get("browser_download_url"):
+            try:
+                sums_raw = _https_fetch_bytes(
+                    str(sums_asset["browser_download_url"]),
+                    max_bytes=256 * 1024,
+                    timeout=15,
+                    opener=opener,
+                ).decode("utf-8", errors="ignore")
+                expected_sha = _parse_sha256sums(sums_raw).get(filename, "")
+            except Exception:
+                expected_sha = ""
+        return {
+            "status": "ok",
+            "source_type": "github_release",
+            "installed_version": cur,
+            "latest_version": latest,
+            "update_available": bool(latest) and (_version_tuple(latest) > _version_tuple(cur)),
+            "filename": filename,
+            "download_url": _validate_https_url(str(pkg_asset["browser_download_url"])),
+            "expected_sha256": expected_sha,
+            "release_url": str(data.get("html_url") or ""),
+        }
+
+    base = url.rstrip("/")
+    sums_url = base if base.endswith("SHA256SUMS") else f"{base}/SHA256SUMS"
+    root_base = sums_url.rsplit("/", 1)[0]
+    sums_raw = _https_fetch_bytes(sums_url, max_bytes=256 * 1024, timeout=15, opener=opener).decode("utf-8", errors="ignore")
+    candidates = []
+    for line in sums_raw.splitlines():
+        m = SHA256_LINE_RE.match(line.strip())
+        if not m:
+            continue
+        digest = m.group(1).lower()
+        rel = m.group(2).lstrip("./")
+        vm = PKG_VER_RE.search(Path(rel).name)
+        if not vm:
+            continue
+        candidates.append((_version_tuple(vm.group(1)), vm.group(1), rel, digest))
+    if not candidates:
+        raise ValueError("no os-daed-*.pkg entry found in remote SHA256SUMS")
+    candidates.sort(key=lambda item: item[0], reverse=True)
+    _, latest, rel_path, expected_sha = candidates[0]
+    dl_url = _validate_https_url(f"{root_base}/{rel_path}")
+    return {
+        "status": "ok",
+        "source_type": "static_pkg_repo",
+        "installed_version": cur,
+        "latest_version": latest,
+        "update_available": _version_tuple(latest) > _version_tuple(cur),
+        "filename": Path(rel_path).name,
+        "download_url": dl_url,
+        "expected_sha256": expected_sha,
+        "release_url": root_base + "/",
+    }
+
+
+def fetch_remote_pkg(host, download_url, expected_sha256="", stage_dir="/tmp", opener=None):
+    """Download a remote HTTPS .pkg into stage_dir, verify SHA-256 and archive manifest."""
+    safe_url = _validate_https_url(download_url)
+    expected = str(expected_sha256 or "").strip().lower()
+    if expected and not re.fullmatch(r"[0-9a-f]{64}", expected):
+        raise ValueError("invalid expected SHA-256 digest")
+
+    raw = _https_fetch_bytes(safe_url, max_bytes=MAX_REMOTE_PKG_BYTES, timeout=45, opener=opener)
+    actual = hashlib.sha256(raw).hexdigest()
+    if expected and actual != expected:
+        raise ValueError(f"downloaded package SHA-256 mismatch: expected {expected[:12]}, got {actual[:12]}")
+
+    stage = Path(stage_dir)
+    stage.mkdir(parents=True, exist_ok=True)
+    old_files = sorted(stage.glob("os-daed-remote-*.pkg"), key=lambda f: f.stat().st_mtime, reverse=True)
+    for stale in old_files[2:]:
+        try:
+            stale.unlink(missing_ok=True)
+        except OSError:
+            pass
+
+    dest = stage / f"os-daed-remote-{os.urandom(6).hex()}.pkg"
+    dest.write_bytes(raw)
+    try:
+        os.chmod(dest, 0o600)
+    except OSError:
+        pass
+    try:
+        meta = inspect_pkg_archive(dest, verify_checksums=True)
+    except Exception:
+        dest.unlink(missing_ok=True)
+        raise
+    meta["status"] = "ok"
+    meta["pkg_path"] = str(dest)
+    meta["verified_remote_sha256"] = bool(expected)
+    return meta

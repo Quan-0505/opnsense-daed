@@ -24,6 +24,7 @@ import daed_chinaroute as china
 import daed_rule_audit as rule_audit
 import daed_upgrade as upgrade
 import daed_migrate as migrate
+import daed_hosts as hosts_mod
 
 ENV_FILE = Path("/usr/local/etc/daed/daed.env")
 PID_FILE = Path("/var/run/daed/daed.pid")
@@ -2232,10 +2233,58 @@ def upgrade_action(action, payload=""):
                 res = upgrade.confirm_trial(host, payload)
             elif action == "revert":
                 res = upgrade.revert_or_rollback(host, payload)
+            elif action == "inspect":
+                res = upgrade.inspect_staged_pkg(payload)
+            elif action == "check":
+                source_url = ""
+                if payload:
+                    if not re.fullmatch(r"[A-Za-z0-9_-]{1,2048}", payload):
+                        raise ValueError("bad upgrade check payload")
+                    obj = json.loads(base64.urlsafe_b64decode(payload + "=" * (-len(payload) % 4)))
+                    source_url = str(obj.get("source_url") or "")
+                res = upgrade.check_remote_update(host, source_url=source_url)
+            elif action == "fetch":
+                if not payload or not re.fullmatch(r"[A-Za-z0-9_-]{1,3072}", payload):
+                    raise ValueError("bad upgrade fetch payload")
+                obj = json.loads(base64.urlsafe_b64decode(payload + "=" * (-len(payload) % 4)))
+                dl_url = str(obj.get("download_url") or "")
+                expected_sha = str(obj.get("expected_sha256") or "")
+                res = upgrade.fetch_remote_pkg(host, dl_url, expected_sha256=expected_sha)
             else:
                 raise ValueError("unknown upgrade action")
     except (ValueError, OSError, RuntimeError, KeyError, subprocess.SubprocessError) as exc:
         res = {"status": "failed", "error": str(exc)}
+    print(json.dumps(res, ensure_ascii=False))
+    return 0
+
+
+def lan_hosts_action(current_client_ip=""):
+    try:
+        env = parse_env()
+        ifaces = resolve_opnsense_interfaces(env.get("DAED_LAN_INTERFACES", "lan"))
+        lan_nets = []
+        gw_ips = []
+        for item in ifaces:
+            cidr = item.get("cidr")
+            if cidr:
+                lan_nets.append(cidr)
+                gw_ips.append(cidr.split("/", 1)[0])
+        rc_arp, arp_out, _ = run_cmd(["/usr/sbin/arp", "-an"], timeout=5)
+        arp_text = arp_out if rc_arp == 0 else ""
+        kea_text = hosts_mod.read_text_if_exists("/var/db/kea/kea-leases4.csv")
+        dhcpd_text = hosts_mod.read_text_if_exists("/var/dhcpd/var/db/dhcpd.leases")
+        cfg_xml = hosts_mod.read_text_if_exists("/conf/config.xml")
+        res = hosts_mod.discover_lan_hosts(
+            lan_networks=lan_nets,
+            gateway_ips=gw_ips,
+            arp_text=arp_text,
+            kea_text=kea_text,
+            dhcpd_text=dhcpd_text,
+            config_xml=cfg_xml,
+            current_client_ip=current_client_ip,
+        )
+    except (ValueError, OSError, RuntimeError) as exc:
+        res = {"status": "failed", "error": str(exc), "hosts": [], "count": 0}
     print(json.dumps(res, ensure_ascii=False))
     return 0
 
@@ -2276,8 +2325,10 @@ def main():
         sys.exit(scope_action(cmd, sys.argv[2] if len(sys.argv) == 3 else ""))
     if cmd == "expire-upgrade":
         sys.exit(upgrade_action("expire-upgrade", sys.argv[2] if len(sys.argv) == 3 else ""))
-    if cmd in ("upgrade-status", "upgrade-trial", "upgrade-confirm", "upgrade-revert"):
+    if cmd in ("upgrade-status", "upgrade-trial", "upgrade-confirm", "upgrade-revert", "upgrade-inspect", "upgrade-check", "upgrade-fetch"):
         sys.exit(upgrade_action(cmd[8:], sys.argv[2] if len(sys.argv) == 3 else ""))
+    if cmd == "lan-hosts":
+        sys.exit(lan_hosts_action(sys.argv[2] if len(sys.argv) == 3 else ""))
     if cmd in ("migrate-preview", "migrate-apply"):
         sys.exit(migrate_action(apply=(cmd == "migrate-apply")))
     if cmd == "apply-pf":

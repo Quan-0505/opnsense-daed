@@ -1,9 +1,12 @@
 # os-daed — 原生 OPNsense (FreeBSD 15.1) Rust DAED 插件
 
-本插件把 Rust DAED 接入 OPNsense，透明接管由 PF 和 FreeBSD TUN 共同完成，既可作为**单机 OPNsense All-in-One 主路由透明网关**（平滑替代旁路 Linux `daed` 虚拟机），也可作为通用独立插件通过静态 `pkg` 软件源分发维护。下文以插件 **3.11.0**、OPNsense 26.7、FreeBSD 15.1 amd64 为验收环境。插件、Rust 核心与内嵌面板各自有版本号。OPNsense 页标题右侧的版本标识显示已安装核心的产品版本，例如 `v3.11.0`。它复用状态接口，升级或回退后随下一次刷新更新。读不到版本时隐藏，内嵌面板的版本单独计算。
+**简体中文** | [English](README.en.md)
 
-> **3.11.0** 新增内置 180 秒受保护热升级与一键回退、本机 Unbound DNS 环路检测、Linux `daed` 配置一键平滑迁移、出站 HTTP/2 & XHTTP 连接池弱网自愈、中/英双语自适应外层界面，以及跨平台静态 FreeBSD `pkg(8)` 软件源生成器。详见 [3.11.0 单机 All-in-One 演进与受保护升级指南](docs/all-in-one-and-upgrade-3.11.0.md) 与 [现场状态与验收清单](STATUS.md)。
+本插件把 Rust DAED 接入 OPNsense，透明接管由 PF 和 FreeBSD TUN 共同完成，既可作为**单机 OPNsense All-in-One 主路由透明网关**（平滑替代旁路 Linux `daed` 虚拟机），也可作为通用独立插件通过静态 `pkg` 软件源分发维护。下文以插件 **3.12.0**、OPNsense 26.7、FreeBSD 15.1 amd64 为验收环境。插件、Rust 核心与内嵌面板各自有版本号。OPNsense 页标题右侧的版本标识显示已安装核心的产品版本，例如 `v3.12.0`。它复用状态接口，升级或回退后随下一次刷新更新。读不到版本时隐藏，内嵌面板的版本单独计算。
 
+> **3.12.0** 在 3.11.0 基础上补齐**免 SSH 浏览器直传 `.pkg` 与 HTTPS 在线检查更新（SHA-256 强校验）**、**历史归档下拉指定回退**、**局域网设备（ARP/Kea/ISC DHCP/静态映射）主机名可视化点选与当前管理端防误踢高亮**、**3 步首次部署安全引导**以及完整英文文档 [README.en.md](README.en.md)。详见 [3.12.0 免 SSH 升级闭环、设备可视化点选与验收报告](docs/release-3.12.0.md)、[单机 All-in-One 演进与受保护升级指南](docs/all-in-one-and-upgrade-3.11.0.md) 与 [现场状态与验收清单](STATUS.md)。
+
+- [3.12.0 免 SSH 升级闭环、局域网设备可视化点选与开源交付验收](docs/release-3.12.0.md)
 - [3.11.0 单机 All-in-One 迁移、受保护热升级、连接池自愈与静态 pkg 源指南](docs/all-in-one-and-upgrade-3.11.0.md)
 - [3.10.0 多核回包、窗口控制、时延分段和复测方法](docs/performance-3.10.0.md)
 - [3.9.0 的多路上传、共享连接和尾包试验](docs/performance-3.9.0.md)
