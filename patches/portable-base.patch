@@ -1,0 +1,378 @@
+diff --git a/crates/dae-daemon/src/config_validate.rs b/crates/dae-daemon/src/config_validate.rs
+index 9a6b6e6959ba8cf290188184a580b815acdb336f..ac914932688055156042c936a1fabf259180e3fa 100644
+--- a/crates/dae-daemon/src/config_validate.rs
++++ b/crates/dae-daemon/src/config_validate.rs
+@@ -5,13 +5,46 @@ use dae_config::merger::merge_config_file;
+ use dae_config::schema::build_config;
+
+ pub fn validate_config_file(path: impl AsRef<Path>) -> Result<usize, String> {
+-    let merged = merge_config_file(path.as_ref().to_path_buf()).map_err(|err| err.to_string())?;
+-    build_config(&merged.sections)
+-        .map(|_| merged.entries.len())
+-        .map_err(|err| err.to_string())
++    let path = path.as_ref();
++    let merged = merge_config_file(path.to_path_buf()).map_err(|err| err.to_string())?;
++    let config = build_config(&merged.sections).map_err(|err| err.to_string())?;
++    validate_dns_config(&config, path.parent())?;
++    Ok(merged.entries.len())
++}
++
++pub(crate) fn validate_dns_config(config: &Config, config_dir: Option<&Path>) -> Result<(), String> {
++    dae_resident_dataplane::facade::validate_resident_dns_config(
++        config,
++        config_dir.into_iter().map(Path::to_path_buf),
++    )
++    .map_err(|err| format!("DNS configuration validation failed: {err}"))
+ }
+
+ pub fn load_config_file(path: impl AsRef<Path>) -> Result<Config, String> {
+     let merged = merge_config_file(path.as_ref().to_path_buf()).map_err(|err| err.to_string())?;
+     build_config(&merged.sections).map_err(|err| err.to_string())
+ }
++
++#[cfg(test)]
++mod tests {
++    use super::*;
++
++    #[test]
++    fn dns_validation_checks_request_and_response_actions() {
++        for (block, action) in [
++            ("request", "missing_upstream"),
++            ("response", "missing_upstream"),
++        ] {
++            let text = format!(
++                "global {{}}\n routing {{ fallback: direct }}\n\
++                 dns {{ routing {{ {block} {{ qname(full:example.org) -> {action}\n fallback: {} }} }} }}",
++                if block == "request" { "asis" } else { "accept" }
++            );
++            let sections =
++                dae_config::parser::parse_config(&text).expect("rule is syntactically valid");
++            let config = build_config(&sections).expect("schema accepts a rule action");
++            let err = validate_dns_config(&config, None).unwrap_err();
++            assert!(err.contains("missing_upstream"), "{err}");
++        }
++    }
++}
+diff --git a/crates/dae-daemon/src/daed_product/cli_commands/validate.rs b/crates/dae-daemon/src/daed_product/cli_commands/validate.rs
+index 5c1731e8ba628cf903e86729b97c8eb71d772836..cb471f2dc97faa3182d79267378540f1fe677604 100644
+--- a/crates/dae-daemon/src/daed_product/cli_commands/validate.rs
++++ b/crates/dae-daemon/src/daed_product/cli_commands/validate.rs
+@@ -158,8 +158,9 @@ pub(crate) fn validate_product_config_dir_with_state(
+         })?;
+         let plan = prepare_runtime_materialization_plan_with_connection(conn)
+             .map_err(|err| format!("runtime materialization validation failed: {err}"))?;
+-        build_runtime_config_from_content(&plan.content)
++        let config = build_runtime_config_from_content(&plan.content)
+             .map_err(|err| format!("runtime config validation failed: {err}"))?;
++        crate::config_validate::validate_dns_config(&config, Some(config_dir))?;
+         if let Value::Object(map) = &mut report {
+             map.insert(
+                 "runtimeValidation".to_owned(),
+diff --git a/crates/dae-outbound-core/src/lib.rs b/crates/dae-outbound-core/src/lib.rs
+index 01499335bf150f79b5a6869f427f5f4617ecb359..3a627f9b71f0e05c8bbacf4b243af3d529022aeb 100644
+--- a/crates/dae-outbound-core/src/lib.rs
++++ b/crates/dae-outbound-core/src/lib.rs
+@@ -1,3 +1,4 @@
++pub mod sticky;
+ pub mod alive;
+ pub mod annotation;
+ pub mod anytls;
+diff --git a/crates/dae-outbound-core/src/sticky.rs b/crates/dae-outbound-core/src/sticky.rs
+new file mode 100644
+index 0000000000000000000000000000000000000000..57c6fedb9bd615939cb8c95db2be4bd026bea0d2
+--- /dev/null
++++ b/crates/dae-outbound-core/src/sticky.rs
+@@ -0,0 +1,132 @@
++//! Sticky IP caching for proxy server connections.
++//!
++//! Ported from `olicesx/outbound` `dialer/stickyip` (the kdae engine's
++//! sticky-ip feature): within the TTL window the same resolved IP is reused
++//! for a proxy *domain*, so DNS rotation cannot cause per-connection address
++//! drift on the node dial. IP endpoints pass through untouched.
++
++use std::collections::HashMap;
++use std::net::{SocketAddr, TcpStream, ToSocketAddrs};
++use std::sync::{Mutex, OnceLock};
++use std::time::{Duration, Instant};
++
++/// How long a successful proxy IP resolution is reused.
++/// Mirrors kdae's CacheTTL (5 minutes, >= one health-check cycle).
++const STICKY_TTL: Duration = Duration::from_secs(300);
++
++struct StickyEntry {
++    /// Resolved "ip:port" connect address.
++    addr: String,
++    expires_at: Instant,
++}
++
++static STICKY_CACHE: OnceLock<Mutex<HashMap<String, StickyEntry>>> = OnceLock::new();
++
++fn cache() -> &'static Mutex<HashMap<String, StickyEntry>> {
++    STICKY_CACHE.get_or_init(|| Mutex::new(HashMap::new()))
++}
++
++/// Returns the sticky-resolved connect address for `endpoint`.
++///
++/// - Bare IP endpoints (with or without port) pass through unchanged.
++/// - Domain endpoints reuse a cached resolution within the TTL; otherwise they
++///   resolve once (first address) and cache the result.
++pub fn sticky_resolve(endpoint: &str) -> String {
++    // Fast path: already a concrete socket address (e.g. "1.2.3.4:443").
++    if endpoint.parse::<SocketAddr>().is_ok() {
++        return endpoint.to_string();
++    }
++    let (host, port) = split_host_port(endpoint);
++    // Bare IP host (e.g. "1.2.3.4" without port).
++    if host.parse::<std::net::IpAddr>().is_ok() {
++        return endpoint.to_string();
++    }
++
++    let key = endpoint.to_string();
++    let now = Instant::now();
++    {
++        let map = cache().lock().unwrap();
++        if let Some(entry) = map.get(&key) {
++            if entry.expires_at > now {
++                return entry.addr.clone();
++            }
++        }
++    }
++
++    // Resolve and cache the first address.
++    let port_u16: u16 = port.parse().unwrap_or(443);
++    let addr = match (host.as_str(), port_u16).to_socket_addrs() {
++        Ok(mut it) => match it.next() {
++            Some(a) => a.to_string(),
++            None => endpoint.to_string(),
++        },
++        Err(_) => endpoint.to_string(),
++    };
++
++    let mut map = cache().lock().unwrap();
++    map.insert(
++        key,
++        StickyEntry {
++            addr: addr.clone(),
++            expires_at: now + STICKY_TTL,
++        },
++    );
++    addr
++}
++
++/// Sticky version of `TcpStream::connect` for proxy node dials.
++pub fn sticky_connect(endpoint: &str) -> std::io::Result<TcpStream> {
++    TcpStream::connect(sticky_resolve(endpoint).as_str())
++}
++
++fn split_host_port(endpoint: &str) -> (String, String) {
++    // "[::1]:443" style.
++    if let Some(rest) = endpoint.strip_prefix('[') {
++        if let Some(idx) = rest.find(']') {
++            let host = &rest[..idx];
++            let port = rest[idx + 1..].strip_prefix(':').unwrap_or("").to_string();
++            return (host.to_string(), if port.is_empty() { "443".to_string() } else { port });
++        }
++    }
++    match endpoint.rsplit_once(':') {
++        Some((h, p)) => (h.to_string(), p.to_string()),
++        None => (endpoint.to_string(), "443".to_string()),
++    }
++}
++
++#[cfg(test)]
++mod tests {
++    use super::*;
++
++    #[test]
++    fn ip_endpoint_passthrough() {
++        assert_eq!(sticky_resolve("1.2.3.4:443"), "1.2.3.4:443");
++        assert_eq!(sticky_resolve("1.2.3.4"), "1.2.3.4");
++        assert_eq!(sticky_resolve("[::1]:443"), "[::1]:443");
++    }
++
++    #[test]
++    fn domain_endpoint_is_cached_and_stable() {
++        let a = sticky_resolve("localhost:18080");
++        let b = sticky_resolve("localhost:18080");
++        assert_eq!(a, b, "same endpoint must keep the same resolved address");
++        assert!(
++            a.starts_with("127.0.0.1:18080") || a.starts_with("[::1]:18080"),
++            "localhost should resolve to loopback, got {a}"
++        );
++    }
++
++    #[test]
++    fn distinct_endpoints_are_distinct_cache_keys() {
++        let a = sticky_resolve("localhost:18081");
++        let b = sticky_resolve("localhost:18082");
++        assert!(a.ends_with(":18081"));
++        assert!(b.ends_with(":18082"));
++    }
++
++    #[test]
++    fn split_host_port_handles_ipv6() {
++        assert_eq!(split_host_port("[2001:db8::1]:8443"), ("2001:db8::1".to_string(), "8443".to_string()));
++        assert_eq!(split_host_port("example.com:443"), ("example.com".to_string(), "443".to_string()));
++    }
++}
+diff --git a/crates/dae-outbound-stream/src/grpc.rs b/crates/dae-outbound-stream/src/grpc.rs
+index 428b12d97b63f37bf37364eeabf57111e17082bd..e3d2d1d458309ecbd4418ab1a314463dd71dbf83 100644
+--- a/crates/dae-outbound-stream/src/grpc.rs
++++ b/crates/dae-outbound-stream/src/grpc.rs
+@@ -370,7 +370,7 @@ pub fn grpc_hunk_exchange(
+     payload: &[u8],
+     timeout: Duration,
+ ) -> Result<GrpcLifecycleReport, OutboundError> {
+-    let mut stream = TcpStream::connect(endpoint)
++    let mut stream = dae_outbound_core::sticky::sticky_connect(endpoint)
+         .map_err(|err| OutboundError::BadSharedTransport(err.to_string()))?;
+     set_timeout(&stream, timeout)?;
+     stream
+diff --git a/crates/dae-outbound-stream/src/http_proxy/dataplane.rs b/crates/dae-outbound-stream/src/http_proxy/dataplane.rs
+index bf52c02b47c8f219fe5609bf906783c8d638e6e7..37954e2305b2936a912cbb9893f89c5ab617cb65 100644
+--- a/crates/dae-outbound-stream/src/http_proxy/dataplane.rs
++++ b/crates/dae-outbound-stream/src/http_proxy/dataplane.rs
+@@ -1,5 +1,4 @@
+ use std::io::{Read, Write};
+-use std::net::TcpStream;
+ use std::time::Duration;
+
+ use crate::http_head::read_http_head_with_leftover;
+@@ -24,7 +23,7 @@ pub fn connect_exchange(
+     timeout: Duration,
+ ) -> Result<HttpConnectExchangeReport, OutboundError> {
+     let mut stream =
+-        TcpStream::connect(proxy).map_err(|err| OutboundError::BadHttpProxy(err.to_string()))?;
++        dae_outbound_core::sticky::sticky_connect(proxy).map_err(|err| OutboundError::BadHttpProxy(err.to_string()))?;
+     stream
+         .set_read_timeout(Some(timeout))
+         .map_err(|err| OutboundError::BadHttpProxy(err.to_string()))?;
+diff --git a/crates/dae-outbound-stream/src/meek.rs b/crates/dae-outbound-stream/src/meek.rs
+index 3de1cab1cf1bda6c69a699f90ab78a1b5d141924..fed811a762512e7cd064cd876913a8ae396fdae3 100644
+--- a/crates/dae-outbound-stream/src/meek.rs
++++ b/crates/dae-outbound-stream/src/meek.rs
+@@ -91,7 +91,7 @@ pub fn meek_polling_exchange(
+ ) -> Result<MeekRoundTripReport, OutboundError> {
+     let mut echoed_payloads = Vec::with_capacity(writes.len());
+     for body in writes {
+-        let mut stream = TcpStream::connect(endpoint)
++        let mut stream = dae_outbound_core::sticky::sticky_connect(endpoint)
+             .map_err(|err| OutboundError::BadSharedTransport(err.to_string()))?;
+         set_timeout(&stream, timeout)?;
+         stream
+diff --git a/crates/dae-outbound-stream/src/mux.rs b/crates/dae-outbound-stream/src/mux.rs
+index 6c27b50cbaa949ce679ccd811e8764d828a96437..34cb365acca1c9b03def8be3d3cd711f77aae58c 100644
+--- a/crates/dae-outbound-stream/src/mux.rs
++++ b/crates/dae-outbound-stream/src/mux.rs
+@@ -311,7 +311,7 @@ pub fn mux_frame_exchange(
+     payload: &[u8],
+     timeout: Duration,
+ ) -> Result<MuxLifecycleReport, OutboundError> {
+-    let mut stream = TcpStream::connect(endpoint)
++    let mut stream = dae_outbound_core::sticky::sticky_connect(endpoint)
+         .map_err(|err| OutboundError::BadSharedTransport(err.to_string()))?;
+     set_timeout(&stream, timeout)?;
+     stream
+diff --git a/crates/dae-outbound-stream/src/shadowsocks/aead.rs b/crates/dae-outbound-stream/src/shadowsocks/aead.rs
+index 9bc3ebd6550e2784ed1fec141ca3a37c8fb711c0..be2d13273f2ff3689fff43f04e39d9470579d984 100644
+--- a/crates/dae-outbound-stream/src/shadowsocks/aead.rs
++++ b/crates/dae-outbound-stream/src/shadowsocks/aead.rs
+@@ -116,7 +116,7 @@ pub fn tcp_exchange(
+     timeout: Duration,
+ ) -> Result<ShadowsocksAeadTcpExchangeReport, OutboundError> {
+     let mut stream =
+-        TcpStream::connect(server).map_err(|err| OutboundError::BadShadowsocks(err.to_string()))?;
++        dae_outbound_core::sticky::sticky_connect(server).map_err(|err| OutboundError::BadShadowsocks(err.to_string()))?;
+     stream
+         .set_read_timeout(Some(timeout))
+         .map_err(|err| OutboundError::BadShadowsocks(err.to_string()))?;
+diff --git a/crates/dae-outbound-stream/src/shadowsocks/ss2022_tcp_dataplane.rs b/crates/dae-outbound-stream/src/shadowsocks/ss2022_tcp_dataplane.rs
+index 8e65362e2d196ecef22f6bf6cb54a6a281c3d2b8..35e0aa819fb9b3bc3bcbf249214422cc1202a00e 100644
+--- a/crates/dae-outbound-stream/src/shadowsocks/ss2022_tcp_dataplane.rs
++++ b/crates/dae-outbound-stream/src/shadowsocks/ss2022_tcp_dataplane.rs
+@@ -1,5 +1,4 @@
+ use std::io::{Read, Write};
+-use std::net::TcpStream;
+ use std::time::{Duration, SystemTime, UNIX_EPOCH};
+
+ use aes::cipher::{BlockEncrypt, KeyInit as BlockKeyInit};
+diff --git a/crates/dae-outbound-stream/src/shadowsocks/ss2022_tcp_dataplane/exchanges.rs b/crates/dae-outbound-stream/src/shadowsocks/ss2022_tcp_dataplane/exchanges.rs
+index 76dc5ad6c532f171a901553efba3f5fbff3ef29f..a76e71e75c505c99eeaa150c51c9ad50b317620c 100644
+--- a/crates/dae-outbound-stream/src/shadowsocks/ss2022_tcp_dataplane/exchanges.rs
++++ b/crates/dae-outbound-stream/src/shadowsocks/ss2022_tcp_dataplane/exchanges.rs
+@@ -9,7 +9,7 @@ pub fn tcp_exchange(
+     timeout: Duration,
+ ) -> Result<Ss2022TcpExchangeReport, OutboundError> {
+     let mut stream =
+-        TcpStream::connect(server).map_err(|err| OutboundError::BadShadowsocks(err.to_string()))?;
++        dae_outbound_core::sticky::sticky_connect(server).map_err(|err| OutboundError::BadShadowsocks(err.to_string()))?;
+     stream
+         .set_read_timeout(Some(timeout))
+         .map_err(|err| OutboundError::BadShadowsocks(err.to_string()))?;
+diff --git a/crates/dae-outbound-stream/src/shared_transport/reality.rs b/crates/dae-outbound-stream/src/shared_transport/reality.rs
+index 56d161b2d5542679d00d14b806edac0f5ecc4fde..361d44dd92f363a4dd67d7b0941b2da935b52aa8 100644
+--- a/crates/dae-outbound-stream/src/shared_transport/reality.rs
++++ b/crates/dae-outbound-stream/src/shared_transport/reality.rs
+@@ -136,7 +136,7 @@ pub fn reality_mutation_exchange(
+     payload: &[u8],
+     timeout: Duration,
+ ) -> Result<RealityMutationReport, OutboundError> {
+-    let mut stream = TcpStream::connect(endpoint)
++    let mut stream = dae_outbound_core::sticky::sticky_connect(endpoint)
+         .map_err(|err| OutboundError::BadSharedTransport(err.to_string()))?;
+     set_timeout(&stream, timeout)?;
+     write_reality_harness_message(&mut stream, options, payload)?;
+diff --git a/crates/dae-outbound-stream/src/socks5/dataplane.rs b/crates/dae-outbound-stream/src/socks5/dataplane.rs
+index f8ae8b8015d1bfaad057a60b0d3898c7190d74b4..98449d5a17658c51f302a4fc339567ac65a7d1d4 100644
+--- a/crates/dae-outbound-stream/src/socks5/dataplane.rs
++++ b/crates/dae-outbound-stream/src/socks5/dataplane.rs
+@@ -1,5 +1,4 @@
+ use std::io::{Read, Write};
+-use std::net::TcpStream;
+ use std::time::Duration;
+
+ use dae_outbound_core::error::OutboundError;
+@@ -37,7 +36,7 @@ pub fn tcp_connect_exchange(
+     timeout: Duration,
+ ) -> Result<Socks5TcpExchangeReport, OutboundError> {
+     let mut stream =
+-        TcpStream::connect(proxy).map_err(|err| OutboundError::BadSocks5Reply(err.to_string()))?;
++        dae_outbound_core::sticky::sticky_connect(proxy).map_err(|err| OutboundError::BadSocks5Reply(err.to_string()))?;
+     stream
+         .set_read_timeout(Some(timeout))
+         .map_err(|err| OutboundError::BadSocks5Reply(err.to_string()))?;
+diff --git a/crates/dae-outbound-stream/src/xhttp/http1.rs b/crates/dae-outbound-stream/src/xhttp/http1.rs
+index fad2cd1ce9b58b689d0167ddf9014e9230359087..a264437ddadce66bda08f2ca54cea7a6a6808181 100644
+--- a/crates/dae-outbound-stream/src/xhttp/http1.rs
++++ b/crates/dae-outbound-stream/src/xhttp/http1.rs
+@@ -35,7 +35,7 @@ pub fn xhttp_packet_exchange(
+     payload: &[u8],
+     timeout: Duration,
+ ) -> Result<XHttpLifecycleReport, OutboundError> {
+-    let mut stream = TcpStream::connect(endpoint)
++    let mut stream = dae_outbound_core::sticky::sticky_connect(endpoint)
+         .map_err(|err| OutboundError::BadSharedTransport(err.to_string()))?;
+     set_timeout(&stream, timeout)?;
+     let request = xhttp_packet_request(options, payload)?;
+diff --git a/crates/dae-resident-dataplane/src/facade.rs b/crates/dae-resident-dataplane/src/facade.rs
+index b2ee367fe860e07bed2f31d7aa8767d574ad1141..cbcb8ee41b8b37dc84a23da4b90593c4fe660485 100644
+--- a/crates/dae-resident-dataplane/src/facade.rs
++++ b/crates/dae-resident-dataplane/src/facade.rs
+@@ -60,3 +60,17 @@ pub use super::host_routing_plan::{
+     ResidentDomainSet, build_resident_userspace_routing_matcher, build_routing_plan,
+     build_routing_plan_with_asset_dirs,
+ };
++
++/// Compile the same DNS matchers as runtime startup without starting workers.
++pub fn validate_resident_dns_config(
++    config: &dae_config::Config,
++    asset_dirs: impl IntoIterator<Item = impl Into<std::path::PathBuf>>,
++) -> Result<(), String> {
++    let geodata = ResidentGeodataStore::new(asset_dirs);
++    dae_resident_dns::build_resident_dns_plan_with_refresh_interval(
++        config,
++        &geodata,
++        std::time::Duration::from_secs(60),
++    )
++    .map(|_| ())
++}

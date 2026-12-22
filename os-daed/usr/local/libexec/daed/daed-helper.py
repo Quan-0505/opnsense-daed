@@ -1393,6 +1393,28 @@ def read_pid_and_proc():
     return {"pid": pid, "rss_mb": round(rss_kb / 1024.0, 1), "uptime": etime}
 
 
+def _tun_link_counts(output):
+    """Only the interface row carries queue losses. Address rows repeat traffic."""
+    rows = [line.split() for line in output.splitlines() if line.strip()]
+    if not rows or rows[0][:3] != ["Name", "Mtu", "Network"]:
+        return {}
+    header = rows[0]
+    links = [row for row in rows[1:] if len(row) > 2 and row[0] == "daed0"
+             and row[2].startswith("<Link#")]
+    if len(links) != 1 or len(links[0]) != len(header) or len(set(header)) != len(header):
+        return {}
+    row = dict(zip(header, links[0]))
+    required = ("Ipkts", "Ierrs", "Idrop", "Ibytes", "Opkts", "Oerrs", "Obytes")
+    fields = required + (("Drop",) if "Drop" in row else ())
+    if any(not re.fullmatch(r"[0-9]{1,20}", row.get(key, "")) for key in fields):
+        return {}
+    # FreeBSD's Drop is the interface *output* queue. On TUN this is the
+    # direction from PF to the daemon, distinct from Idrop and write retries.
+    counts = {key.lower(): int(row[key]) for key in required}
+    counts["odrop"] = int(row["Drop"]) if "Drop" in row else None
+    return counts
+
+
 def inspect_tun():
     rc, out, _ = run_cmd(["/sbin/ifconfig", "daed0"])
     if rc != 0:
@@ -1413,29 +1435,16 @@ def inspect_tun():
         "ierrs": 0,
         "oerrs": 0,
         "idrop": 0,
+        "odrop": None,
         "counters_valid": False,
         "rx_bps": 0,
         "tx_bps": 0,
     }
-    rc2, ns_out, _ = run_cmd(["/usr/bin/netstat", "-I", "daed0", "-b"])
+    rc2, ns_out, _ = run_cmd(["/usr/bin/netstat", "-I", "daed0", "-n", "-b", "-d"])
     if rc2 == 0:
-        for line in ns_out.splitlines():
-            if "<Link#" in line:
-                cols = line.split()
-                # Name Mtu Network Address Ipkts Ierrs Idrop Ibytes Opkts Oerrs Obytes Coll
-                if len(cols) >= 11:
-                    try:
-                        info["ipkts"] = int(cols[4])
-                        info["ierrs"] = int(cols[5])
-                        info["idrop"] = int(cols[6])
-                        info["ibytes"] = int(cols[7])
-                        info["opkts"] = int(cols[8])
-                        info["oerrs"] = int(cols[9])
-                        info["obytes"] = int(cols[10])
-                        info["counters_valid"] = True
-                    except Exception:
-                        pass
-                break
+        counts = _tun_link_counts(ns_out)
+        if counts:
+            info.update(counts, counters_valid=True)
     if not info["counters_valid"]:
         return info
     # 计算实时速率（基于上一次缓存快照）
@@ -1516,6 +1525,106 @@ def performance_sample(readiness):
             return unknown
     if sample["age_ms"] > 3500 or sample["interval_ms"] > 5000:
         return {"state": "stale", "age_ms": sample["age_ms"]}
+    # Optional on older cores. The two visit counts cover the same window
+    # as turns_window. Never expose flow keys or an unvalidated worker object.
+    sched = metrics.get("schedule")
+    if isinstance(sched, dict):
+        counters = {key: sched.get(key) for key in ("shards", "peak", "checked", "skipped")}
+        if (all(type(v) is int and 0 <= v <= 2**53 - 1 for v in counters.values())
+                and 1 <= counters["shards"] <= sample["tcp_capacity"]
+                and counters["peak"] <= sample["tcp_peak"]
+                and counters["checked"] + counters["skipped"] <= sample["turns_window"] * sample["tcp_peak"]):
+            sample["schedule"] = counters
+    # Only TUN read notifications carry an if_snd sample. Direct poll reads do not.
+    # This peak is a lower bound, distinct from interface drops and write backlog.
+    queue = metrics.get("ingress")
+    if isinstance(queue, dict):
+        fields = ("samples", "peak", "at_128", "at_512", "at_960", "full_batches",
+                  "bulk_turns", "upload_peak", "limited_turns", "yields")
+        if "download_peak" in queue or "mixed_turns" in queue:
+            fields += ("download_peak", "mixed_turns")
+        values = {k: queue.get(k) for k in fields}
+        turns = metrics.get("turns")
+        if (type(turns) is int and 0 <= turns <= 2**53 - 1
+                and all(type(v) is int and 0 <= v <= 2**53 - 1 for v in values.values())
+                and values["at_960"] <= values["at_512"] <= values["at_128"] <= values["samples"] <= turns
+                and all(bool(values["at_" + str(n)]) == (values["peak"] >= n) for n in (128, 512, 960))
+                and bool(values["samples"]) == bool(values["peak"])
+                and max(values["upload_peak"], values.get("download_peak", 0)) <= sample["tcp_accepted"]
+                and values["yields"] <= values["bulk_turns"]
+                and values.get("mixed_turns", 0) <= turns
+                and values["full_batches"] + values["yields"] <= turns
+                and max(values["bulk_turns"], values["limited_turns"]) <= turns):
+            sample["ingress"] = values
+    # Queued return traffic uses a separate bounded pool. Pending includes
+    # writes that have completed but whose receipts have not been collected.
+    writer = metrics.get("writer")
+    if isinstance(writer, dict):
+        fields = ("starts", "fallback", "full", "pending", "peak", "capacity",
+                  "cpu_us", "frames", "groups")
+        timing = ("queue_max_us", "write_max_us", "slow_groups")
+        if any(k in writer for k in timing):
+            fields += timing
+        values = {k: writer.get(k) for k in fields}
+        turns = metrics.get("turns")
+        if (type(turns) is int and 0 < turns <= 2**53 - 1
+                and all(type(v) is int and 0 <= v <= 2**53 - 1 for v in values.values())
+                and max(values["starts"], values["fallback"]) <= 1
+                and 0 < values["capacity"] <= 256
+                and values["pending"] <= values["peak"] <= values["capacity"]
+                and values["frames"] <= sample["tun_written_packets"]
+                and values["groups"] <= values["frames"] + sample["tun_write_errors"]
+                and values["frames"] <= values["groups"] * values["capacity"]
+                and values["full"] <= turns
+                and values.get("slow_groups", 0) <= values["groups"]
+                and bool(values.get("slow_groups")) == (max(
+                    values.get("queue_max_us", 0), values.get("write_max_us", 0)) > 5000)
+                and (values["groups"] or not any(values.get(k) for k in timing))
+                and (values["starts"] or not any(values[k] for k in
+                     ("full", "peak", "cpu_us", "frames", "groups")))):
+            sample["writer"] = values
+    # Aggregate time spent servicing runnable work only. Never report this as RTT.
+    batch = metrics.get("batch")
+    if isinstance(batch, dict):
+        values = {k: batch.get(k) for k in ("p99_us", "max_us", "over_5ms", "over_25ms", "turns")}
+        if "wait_excess_us" in batch:
+            values["wait_excess_us"] = batch["wait_excess_us"]
+        if (all(type(v) is int and 0 <= v <= 2**53 - 1 for v in values.values())
+                and type(metrics.get("turns")) is int
+                and 0 < values["turns"] == metrics["turns"]
+                and values["p99_us"] <= values["max_us"]
+                and values["over_25ms"] <= values["over_5ms"] <= values["turns"]
+                and bool(values["over_5ms"]) == (values["max_us"] > 5000)
+                and bool(values["over_25ms"]) == (values["max_us"] > 25000)):
+            sample["batch"] = values
+    # Carrier counters are per process. Burst counters reset with the TUN worker.
+    # A scheduled ACK may be counted one turn before the following probe.
+    for key, fields in (
+        ("carrier", ("attached", "choices", "changed", "unavailable", "observed_retransmissions")),
+        ("parallel_upload", ("probes", "hits")),
+    ):
+        block = metrics.get(key)
+        if not isinstance(block, dict):
+            continue
+        known = {field: block.get(field) for field in fields}
+        if not all(type(v) is int and 0 <= v <= 2**53 - 1 for v in known.values()):
+            continue
+        if key == "carrier":
+            if known["changed"] + known["unavailable"] > known["choices"]:
+                continue
+        elif known["hits"] > known["probes"]:
+            continue
+        sample[key] = known
+    # The guard is optional and has a separate circuit breaker. Never forward
+    # the original sample or any descriptor, remote address, or stream ID.
+    tail = metrics.get("h2_tail")
+    if isinstance(tail, dict) and tail.get("state") in ("off", "armed", "stopped"):
+        known = {field: tail.get(field) for field in (
+            "sent", "acked", "early_retransmissions", "limited", "frame_bytes", "matched")}
+        if (all(type(v) is int and 0 <= v <= 2**53 - 1 for v in known.values())
+                and known["early_retransmissions"] <= known["acked"] <= known["sent"]
+                and known["frame_bytes"] == 3072):
+            sample["h2_tail"] = dict(known, state=tail["state"])
     # A blocked write can succeed on retry. Count only terminal failures.
     sample["udp_dropped"] = sum(sample[k] for k in (
         "udp_in_full", "udp_in_closed", "udp_out_full", "udp_out_closed", "udp_out_invalid"))
@@ -1879,8 +1988,11 @@ def diagnose():
         add("TUN 数据面", "warn", "接口在线，无法读取收发计数")
     else:
         errors = tun["ierrs"] + tun["oerrs"]
-        add("TUN 数据面", "warn" if tun["idrop"] or errors else "pass",
-            f"MTU {tun['mtu']} · 收 {tun['ipkts']} / 发 {tun['opkts']} 包 · 累计丢包 {tun['idrop']} · 错误 {errors}")
+        outgoing = tun.get("odrop")
+        behind = "未知" if outgoing is None else str(outgoing)
+        add("TUN 数据面", "warn" if tun["idrop"] or outgoing or errors else "pass",
+            f"MTU {tun['mtu']} · 收 {tun['ipkts']} / 发 {tun['opkts']} 包 · "
+            f"内核至 DAED 累计丢包 {behind} · DAED 至内核累计丢包 {tun['idrop']} · 错误 {errors}")
     if standby and pf["readable"] and not pf["routes"]:
         add("PF 规则与直连表", "warn", "已停止牵引，沿用系统策略")
     elif not active:

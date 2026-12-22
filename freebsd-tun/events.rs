@@ -12,15 +12,24 @@ fn watch(fd: RawFd, filter: i16, edge: bool) -> libc::kevent {
     e
 }
 
+// A flow can move only within its own shard. The queue never holds a
+// pointer into a Vec that could be reallocated by a new connection.
+pub(super) type Slot = (usize, usize);
+
 pub(super) struct ReadyQueue {
     queue: OwnedFd,
     tun: RawFd,
+    direct_turns: u8,
     wake: RawFd,
-    positions: HashMap<RawFd, usize>,
+    positions: HashMap<RawFd, Slot>,
     events: Vec<libc::kevent>,
 }
 impl ReadyQueue {
     pub fn new(tun: RawFd, wake: RawFd) -> io::Result<Self> {
+        // poll silently ignores negative descriptors.
+        if tun < 0 || wake < 0 {
+            return Err(io::ErrorKind::InvalidInput.into());
+        }
         let fd = unsafe { libc::kqueue() };
         if fd < 0 {
             return Err(io::Error::last_os_error());
@@ -33,6 +42,7 @@ impl ReadyQueue {
         let this = Self {
             queue,
             tun,
+            direct_turns: 0,
             wake,
             positions: HashMap::with_capacity(128),
             events: vec![unsafe { std::mem::zeroed() }; 256],
@@ -67,7 +77,7 @@ impl ReadyQueue {
         e.flags |= libc::EV_ONESHOT;
         e
     }
-    pub fn insert(&mut self, fd: RawFd, slot: usize, need_write: bool) -> io::Result<()> {
+    pub fn insert(&mut self, fd: RawFd, slot: Slot, need_write: bool) -> io::Result<()> {
         let changes = [watch(fd, libc::EVFILT_READ, true), Self::write_once(fd)];
         self.change(&changes[..if need_write { 2 } else { 1 }])?;
         self.positions.insert(fd, slot);
@@ -76,18 +86,73 @@ impl ReadyQueue {
     pub fn writable(&self, fd: RawFd) -> io::Result<()> {
         self.change(&[Self::write_once(fd)])
     }
-    pub fn moved(&mut self, fd: RawFd, slot: usize) {
+    pub fn moved(&mut self, fd: RawFd, slot: Slot) {
         self.positions.insert(fd, slot);
     }
     pub fn remove(&mut self, fd: RawFd) {
         // close() removes this socket's filters. No pointer to a movable flow is stored.
         self.positions.remove(&fd);
     }
+    // Keep a single kevent wait on sparse and interactive traffic. During
+    // sustained transfers, take TUN off the knote list: every incoming
+    // packet would otherwise re-activate the same read notification. Still
+    // watch all bridges through kqueue and restore the filter after a short
+    // quiet interval. The worker owns both descriptors across this switch.
+    const HOLD: u8 = 24;
+    pub fn upload_activity(&mut self, active: bool) -> io::Result<()> {
+        let next = if active {
+            Self::HOLD
+        } else {
+            self.direct_turns.saturating_sub(1)
+        };
+        if (next > 0) != (self.direct_turns > 0) {
+            let mut filter = watch(self.tun, libc::EVFILT_READ, false);
+            if next > 0 {
+                filter.flags = libc::EV_DELETE;
+            }
+            self.change(&[filter])?;
+        }
+        self.direct_turns = next;
+        Ok(())
+    }
+    fn wait_upload(&self, timeout_ms: i32) -> io::Result<(i16, bool)> {
+        let mut fds = [
+            libc::pollfd {
+                fd: self.tun,
+                events: libc::POLLIN,
+                revents: 0,
+            },
+            libc::pollfd {
+                fd: self.queue.as_raw_fd(),
+                events: libc::POLLIN,
+                revents: 0,
+            },
+        ];
+        // SAFETY: both initialized descriptors live for the duration of poll.
+        if unsafe { libc::poll(fds.as_mut_ptr(), 2, timeout_ms) } < 0 {
+            return Err(io::Error::last_os_error());
+        }
+        if fds[1].revents & (libc::POLLHUP | libc::POLLNVAL | libc::POLLERR) != 0 {
+            return Err(io::Error::other("bridge queue unavailable"));
+        }
+        Ok((fds[0].revents, fds[1].revents & libc::POLLIN != 0))
+    }
     pub fn wait(
         &mut self,
         timeout_ms: i32,
-        mut notify: impl FnMut(usize, i16),
+        mut notify: impl FnMut(Slot, i16),
     ) -> io::Result<(i16, i16, usize)> {
+        let (mut tun, mut pending, timeout_ms) = if self.direct_turns > 0 {
+            let (mask, queued) = self.wait_upload(timeout_ms)?;
+            // The live nonblocking queue is drained up to the worker budget.
+            // With no bridge event there is no need for a second syscall.
+            if !queued {
+                return Ok((mask, 0, usize::MAX));
+            }
+            (mask, usize::MAX, 0)
+        } else {
+            (0, 0, timeout_ms)
+        };
         let timeout = libc::timespec {
             tv_sec: 0,
             tv_nsec: (timeout_ms as libc::c_long) * 1_000_000,
@@ -106,8 +171,6 @@ impl ReadyQueue {
         if n < 0 {
             return Err(io::Error::last_os_error());
         }
-        let mut tun = 0;
-        let mut pending = 0;
         let mut wake = 0;
         for ev in &self.events[..n as usize] {
             let fd = ev.ident as RawFd;
@@ -146,20 +209,54 @@ mod tests {
     use super::*;
     use std::os::unix::net::UnixDatagram;
     #[test]
+    fn changing_wait_modes_keeps_queued_data_and_notifications() {
+        let (tun, client) = UnixDatagram::pair().unwrap();
+        let (wake, sender) = UnixDatagram::pair().unwrap();
+        let mut q = ReadyQueue::new(tun.as_raw_fd(), wake.as_raw_fd()).unwrap();
+        let unexpected = |_, _| panic!("spurious socket notification");
+        assert_eq!(q.wait(0, unexpected).unwrap(), (0, 0, 0));
+        for i in 0..3 {
+            client.send(&[1]).unwrap();
+            q.upload_activity(true).unwrap();
+            assert!(q.direct_turns > 0);
+            let (t, w, n) = q.wait(10, unexpected).unwrap();
+            assert_eq!((t, w, n), (libc::POLLIN, 0, usize::MAX));
+            sender.send(&[i]).unwrap();
+            let (t, w, _) = q.wait(10, unexpected).unwrap();
+            assert_eq!((t, w), (libc::POLLIN, libc::POLLIN));
+            let mut v = [0];
+            wake.recv(&mut v).unwrap();
+            assert_eq!(v, [i]);
+            q.upload_activity(false).unwrap();
+            assert!(q.direct_turns > 0);
+            for _ in 1..ReadyQueue::HOLD {
+                assert!(q.direct_turns > 0);
+                q.upload_activity(false).unwrap();
+            }
+            assert_eq!(q.direct_turns, 0);
+            let (t, w, n) = q.wait(10, unexpected).unwrap();
+            assert_eq!((t, w), (libc::POLLIN, 0));
+            assert!(n >= 1);
+            tun.recv(&mut v).unwrap();
+            assert_eq!(q.wait(0, unexpected).unwrap(), (0, 0, 0));
+        }
+        assert!(ReadyQueue::new(tun.as_raw_fd(), -1).is_err());
+    }
+    #[test]
     fn events_follow_moved_flow_and_signal_fd() {
         let (a, b) = UnixDatagram::pair().unwrap();
         let (c, d) = UnixDatagram::pair().unwrap();
         let (e, f) = UnixDatagram::pair().unwrap();
         let mut q = ReadyQueue::new(a.as_raw_fd(), c.as_raw_fd()).unwrap();
-        q.insert(e.as_raw_fd(), 13, true).unwrap();
-        q.moved(e.as_raw_fd(), 3);
+        q.insert(e.as_raw_fd(), (7, 13), true).unwrap();
+        q.moved(e.as_raw_fd(), (7, 3));
         for tx in [&b, &d, &f] {
             tx.send(&[1]).unwrap();
         }
         let mut mask = 0;
         let (tun, wake, pending) = q
             .wait(10, |slot, events| {
-                assert_eq!(slot, 3);
+                assert_eq!(slot, (7, 3));
                 mask |= events;
             })
             .unwrap();

@@ -1,0 +1,207 @@
+--- a/src/socket/tcp.rs
++++ b/src/socket/tcp.rs
+@@ -445,6 +445,8 @@
+     remote_last_ack: Option<TcpSeqNumber>,
+     /// The last window length sent.
+     remote_last_win: u16,
++    receive_limit: usize,
++    announced_end: Option<TcpSeqNumber>,
+     /// The sending window scaling factor advertised to remotes which support RFC 1323.
+     /// It is zero if the window <= 64KiB and/or the remote does not support it.
+     remote_win_shift: u8,
+@@ -534,6 +536,8 @@
+             remote_last_seq: TcpSeqNumber::default(),
+             remote_last_ack: None,
+             remote_last_win: 0,
++            receive_limit: usize::MAX,
++            announced_end: None,
+             remote_win_len: 0,
+             remote_win_shift: rx_cap_log2.saturating_sub(16) as u8,
+             remote_win_scale: None,
+@@ -673,12 +677,45 @@
+         self.nagle
+     }
+ 
++    /// Bound future receive credit in octets. A reduced budget takes effect
++    /// only as the sender consumes credit previously advertised on this TCP
++    /// connection. The buffer itself remains available for in-flight data.
++    pub fn set_receive_limit(&mut self, bytes: usize) {
++        self.receive_limit = bytes.max(1 << self.remote_win_shift);
++    }
++
++    #[inline]
++    fn advertised_end(scale: u8, repr: &TcpRepr) -> Option<TcpSeqNumber> {
++        let shift = if repr.control == TcpControl::Syn {
++            0
++        } else {
++            scale
++        };
++        repr.ack_number
++            .map(|ack| ack + ((repr.window_len as usize) << shift))
++    }
++
+     /// Return the current window field value, including scaling according to RFC 1323.
+     ///
+     /// Used in internal calculations as well as packet generation.
+     #[inline]
+     fn scaled_window(&self) -> u16 {
+-        u16::try_from(self.rx_buffer.window() >> self.remote_win_shift).unwrap_or(u16::MAX)
++        let free = self.rx_buffer.window();
++        let shift = self.remote_win_shift;
++        let max_window = if self.receive_limit < free {
++            let next = self.remote_seq_no + self.rx_buffer.len();
++            // Preserve the advertised right edge, rounded to a scale unit.
++            // Available receive memory remains the hard bound (RFC 7323 2.4).
++            let prior = self
++                .announced_end
++                .filter(|&end| end > next)
++                .map(|end| (end - next).div_ceil(1 << shift))
++                .unwrap_or(0);
++            (free >> shift).min((self.receive_limit >> shift).max(prior))
++        } else {
++            free >> shift
++        };
++        u16::try_from(max_window).unwrap_or(u16::MAX)
+     }
+ 
+     /// Return the last window field value, including scaling according to RFC 1323.
+@@ -695,7 +732,15 @@
+         let next_ack = self.remote_seq_no + self.rx_buffer.len();
+ 
+         let last_win = (self.remote_last_win as usize) << self.remote_win_shift;
+-        let last_win_adjusted = last_ack + last_win - next_ack;
++        let end = if self.receive_limit == usize::MAX {
++            last_ack + last_win
++        } else {
++            self.announced_end.unwrap_or(last_ack + last_win)
++        };
++        if end <= next_ack {
++            return Some(0);
++        }
++        let last_win_adjusted = end - next_ack;
+ 
+         Some(u16::try_from(last_win_adjusted >> self.remote_win_shift).unwrap_or(u16::MAX))
+     }
+@@ -835,6 +880,7 @@
+         self.remote_last_seq = TcpSeqNumber::default();
+         self.remote_last_ack = None;
+         self.remote_last_win = 0;
++        self.announced_end = None;
+         self.remote_win_len = 0;
+         self.remote_win_scale = None;
+         self.remote_win_shift = rx_cap_log2.saturating_sub(16) as u8;
+@@ -1389,6 +1435,7 @@
+         // segments, is right-shifted by [advertised scale value] bits[...]
+         reply_repr.window_len = self.scaled_window();
+         self.remote_last_win = reply_repr.window_len;
++        self.announced_end = Self::advertised_end(self.remote_win_shift, &reply_repr);
+ 
+         // If the remote supports selective acknowledgement, add the option to the outgoing
+         // segment.
+@@ -2375,7 +2422,8 @@
+                 repr.control = TcpControl::Syn;
+                 repr.seq_number = self.local_seq_no;
+                 // window len must NOT be scaled in SYNs.
+-                repr.window_len = u16::try_from(self.rx_buffer.window()).unwrap_or(u16::MAX);
++                let available = self.rx_buffer.window().min(self.receive_limit);
++                repr.window_len = u16::try_from(available).unwrap_or(u16::MAX);
+                 if self.state == State::SynSent {
+                     repr.ack_number = None;
+                     repr.window_scale = Some(self.remote_win_shift);
+@@ -2519,6 +2567,7 @@
+         self.remote_last_seq = repr.seq_number + repr.segment_len();
+         self.remote_last_ack = repr.ack_number;
+         self.remote_last_win = repr.window_len;
++        self.announced_end = Self::advertised_end(self.remote_win_shift, &repr);
+ 
+         if repr.segment_len() > 0 {
+             self.rtte
+@@ -4225,6 +4274,88 @@
+     }
+ 
+     #[test]
++    fn receive_credit_syn_is_unscaled_and_reset_discards_old_edge() {
++        let mut s = socket_with_buffer_sizes(64, 262144);
++        s.set_receive_limit(24 * 1024);
++        s.state = State::Listen;
++        s.listen_endpoint = LISTEN_END;
++        send!(
++            s,
++            TcpRepr {
++                control: TcpControl::Syn,
++                seq_number: REMOTE_SEQ,
++                ack_number: None,
++                window_scale: Some(0),
++                ..SEND_TEMPL
++            }
++        );
++        recv!(
++            s,
++            [TcpRepr {
++                control: TcpControl::Syn,
++                seq_number: LOCAL_SEQ,
++                ack_number: Some(REMOTE_SEQ + 1),
++                max_seg_size: Some(BASE_MSS),
++                window_scale: Some(3),
++                window_len: 24576,
++                ..RECV_TEMPL
++            }]
++        );
++        assert_eq!(s.announced_end, Some(REMOTE_SEQ + 1 + 24576));
++        assert_eq!(s.last_scaled_window(), Some(3072));
++        s.set_receive_limit(8192);
++        assert_eq!(s.scaled_window(), 3072);
++        s.reset();
++        assert!(s.announced_end.is_none());
++        assert_eq!(s.scaled_window(), 1024);
++    }
++
++    #[test]
++    fn receive_credit_preserves_in_flight_data_across_sequence_wrap() {
++        for start in [i32::MAX - 15000, -8192, 0, 1] {
++            for (buf, shift) in [(65535, 0), (131072, 2), (262144, 3)] {
++                let mut s = socket_established_with_buffer_sizes(64, buf);
++                let seq = TcpSeqNumber(start);
++                s.remote_last_ack = Some(seq);
++                s.remote_last_win = 49152 >> shift;
++                s.announced_end = Some(seq + 49152);
++                s.set_receive_limit(12288);
++                for used in (0..58000usize).step_by(13) {
++                    s.remote_seq_no = seq + used;
++                    let value = (s.scaled_window() as usize) << shift;
++                    let prior = 49152usize.saturating_sub(used);
++                    assert!(value >= prior.max(12288));
++                    assert!(value < prior.max(12288) + (1 << shift));
++                    assert_eq!(s.last_scaled_window(), Some((prior >> shift) as u16));
++                }
++                s.set_receive_limit(0);
++                assert_eq!(s.scaled_window(), 1);
++                s.set_receive_limit(usize::MAX);
++                assert_eq!(s.scaled_window(), (buf >> shift) as u16);
++            }
++        }
++    }
++
++    #[test]
++    fn receive_credit_never_exceeds_free_memory_and_reopens() {
++        let mut s = socket_established_with_buffer_sizes(64, 65536);
++        s.set_receive_limit(12000);
++        s.announced_end = Some(s.remote_seq_no + 16000);
++        let mut data = vec![7; 65536];
++        assert_eq!(s.rx_buffer.enqueue_slice(&data), 65536);
++        assert_eq!(s.scaled_window(), 0);
++        s.remote_last_ack = Some(s.remote_seq_no + 65536);
++        s.remote_last_win = 0;
++        s.announced_end = s.remote_last_ack;
++        assert!(!s.window_to_update());
++        assert_eq!(s.recv_slice(&mut data[..3000]).unwrap(), 3000);
++        assert!(s.window_to_update());
++        assert_eq!(s.scaled_window(), 1500);
++        assert_eq!(s.recv_slice(&mut data).unwrap(), 62536);
++        assert_eq!(s.scaled_window(), 6000);
++    }
++
++    #[test]
+     fn test_established_sliding_window_recv() {
+         let mut s = socket_established();
+         // Update our scaling parameters for a TCP with a scaled buffer.

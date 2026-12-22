@@ -11,10 +11,42 @@ pub(super) const MAX_TCP: usize = 2048;
 pub(super) const UDP_IN: usize = 2048;
 pub(super) const UDP_OUT: usize = 4096;
 pub(super) const RETRY_MAX: usize = 256;
-const BUCKETS_US: [u64; 11] = [10, 25, 50, 100, 250, 500, 1000, 2500, 5000, 10000, u64::MAX];
+const BUCKETS_US: [u64; 16] = [
+    10,
+    25,
+    50,
+    100,
+    250,
+    500,
+    750,
+    1000,
+    1500,
+    2500,
+    5000,
+    10000,
+    25000,
+    50000,
+    200000,
+    u64::MAX,
+];
 
 #[derive(Clone, Copy, Default)]
+pub(super) struct TxStats {
+    pub starts: u64,
+    pub fallback: u64,
+    pub full: u64,
+    pub peak: usize,
+    pub pending: usize,
+    pub cpu_us: u64,
+    pub groups: u64,
+    pub queue_max_us: u64,
+    pub write_max_us: u64,
+    pub slow_groups: u64,
+    pub frames: u64,
+}
+#[derive(Clone, Copy, Default)]
 pub(super) struct Writes {
+    pub writer: TxStats,
     pub frames: u64,
     pub bytes: u64,
     pub blocked: u64,
@@ -59,11 +91,52 @@ impl BridgeErrors {
         self.reset + self.pipe + self.refused + self.other
     }
 }
+// Never treat a direct-read or a poll fallback sentinel as a queue sample.
+#[derive(Clone, Copy, Default)]
+pub(super) struct Ingress {
+    pub samples: u64,
+    pub peak: usize,
+    pub at_128: u64,
+    pub at_512: u64,
+    pub at_960: u64,
+    pub full_batches: u64,
+    pub bulk_turns: u64,
+    pub upload_peak: usize,
+    pub download_peak: usize,
+    pub mixed_turns: u64,
+    pub limited_turns: u64,
+    pub yields: u64,
+}
+impl Ingress {
+    pub fn sample(&mut self, pending: usize) {
+        if pending == usize::MAX || pending == 0 {
+            return;
+        }
+        self.samples += 1;
+        self.peak = self.peak.max(pending);
+        self.at_128 += u64::from(pending >= 128);
+        self.at_512 += u64::from(pending >= 512);
+        self.at_960 += u64::from(pending >= 960);
+    }
+    fn to_json(self) -> Value {
+        json!({
+            "samples":self.samples,"peak":self.peak,"at_128":self.at_128,
+            "at_512":self.at_512,"at_960":self.at_960,"full_batches":self.full_batches,
+            "bulk_turns":self.bulk_turns,"upload_peak":self.upload_peak,
+            "download_peak":self.download_peak,"mixed_turns":self.mixed_turns,"limited_turns":self.limited_turns,"yields":self.yields,
+        })
+    }
+}
+
 #[derive(Clone, Copy, Default)]
 pub(super) struct Totals {
     pub kqueue: bool,
     pub tcp_active: usize,
     pub tcp_peak: usize,
+    pub bridge_visits: u64,
+    pub bridge_possible: u64,
+    pub shard_peak: usize,
+    pub ingress: Ingress,
     pub accepted: u64,
     pub rejected: u64,
     pub connected: u64,
@@ -78,6 +151,7 @@ pub(super) struct Totals {
     pub read_errors: u64,
     pub rejects: Rejects,
     pub poll_errors: u64,
+    pub wait_excess_us: u64,
     pub udp_in: u64,
     pub udp_full: u64,
     pub udp_closed: u64,
@@ -103,17 +177,32 @@ impl Window {
     }
     // Upper edge of the measured bucket, not a precise quantile.
     fn p95_bound(&self) -> u64 {
+        self.bound(95)
+    }
+    fn bound(&self, percentile: u64) -> u64 {
         if self.n == 0 {
             return 0;
         }
         let mut count = 0;
         for (i, n) in self.hist.iter().enumerate() {
             count += n;
-            if count * 100 >= self.n * 95 {
+            if count * 100 >= self.n * percentile {
                 return BUCKETS_US[i].min(self.max_us);
             }
         }
         self.max_us
+    }
+    fn merge(&mut self, window: &Self) {
+        self.n += window.n;
+        self.max_us = self.max_us.max(window.max_us);
+        for (dst, n) in self.hist.iter_mut().zip(window.hist) {
+            *dst += n;
+        }
+    }
+    fn above(&self, threshold: u64) -> u64 {
+        self.hist[BUCKETS_US.partition_point(|&us| us <= threshold)..]
+            .iter()
+            .sum()
     }
 }
 
@@ -123,8 +212,11 @@ struct Sample {
     instance: u64,
     rx_ip_bytes: u64,
     tx_ip_bytes: u64,
+    bridge_checked: u64,
+    bridge_skipped: u64,
     totals: Totals,
     window: Window,
+    lifetime: Window,
     cpu_permille: Option<u64>,
     interval_ms: u64,
 }
@@ -145,6 +237,18 @@ impl Counters {
         };
         let t = s.totals;
         let u = Ordering::Relaxed;
+        let batch = json!({
+            "p99_us":s.lifetime.bound(99),"max_us":s.lifetime.max_us,
+            "over_5ms":s.lifetime.above(5000),"over_25ms":s.lifetime.above(25000),
+            "turns":s.lifetime.n,"wait_excess_us":t.wait_excess_us,
+        });
+        let w = t.writes.writer;
+        let writer = json!({
+            "starts":w.starts,"fallback":w.fallback,"full":w.full,
+            "pending":w.pending,"peak":w.peak,"capacity":super::tun_io::TX_CAPACITY,
+            "cpu_us":w.cpu_us,"frames":w.frames,"groups":w.groups,
+            "queue_max_us":w.queue_max_us,"write_max_us":w.write_max_us,"slow_groups":w.slow_groups,
+        });
         let b = t.bridge_errors;
         let bridge_details = json!({
             "reset": b.reset, "pipe": b.pipe, "refused": b.refused, "other": b.other,
@@ -162,6 +266,9 @@ impl Counters {
             "work_p95_bound_us":s.window.p95_bound(),"work_max_us":s.window.max_us,
             "poll_errors":t.poll_errors,"signal_errors":self.signal_errors.load(u),
             "reactor":if t.kqueue {"kqueue"} else {"poll"},"tcp_active":t.tcp_active,"tcp_peak":t.tcp_peak,"tcp_capacity":MAX_TCP,
+            "ingress":t.ingress.to_json(), "batch":batch,"writer":writer,
+            "schedule":{"shards":super::tcp_stack::SHARDS, "peak":t.shard_peak,
+                        "checked":s.bridge_checked,"skipped":s.bridge_skipped},
             "tcp_accepted":t.accepted,"tcp_rejected":t.rejected,
             "tcp_connected":t.connected,"bridge_errors":t.bridge_errors.total(),
             "bridge_details": bridge_details,
@@ -183,7 +290,7 @@ impl Counters {
         })
     }
 }
-fn cpu_ns() -> Option<u64> {
+pub(super) fn cpu_ns() -> Option<u64> {
     let mut t: libc::timespec = unsafe { std::mem::zeroed() };
     // SAFETY: the clock writes one valid timespec or returns an error.
     if unsafe { libc::clock_gettime(libc::CLOCK_THREAD_CPUTIME_ID, &mut t) } != 0 {
@@ -194,16 +301,19 @@ fn cpu_ns() -> Option<u64> {
 pub(super) struct Meter {
     pub totals: Totals,
     window: Window,
+    lifetime: Window,
     start: Instant,
     cpu: Option<u64>,
     instance: u64,
     prev_ip_bytes: (u64, u64),
+    prev_bridge: (u64, u64),
 }
 impl Meter {
     pub fn new() -> Self {
         Self {
             totals: Totals::default(),
             window: Window::default(),
+            lifetime: Window::default(),
             start: Instant::now(),
             cpu: cpu_ns(),
             instance: {
@@ -211,6 +321,7 @@ impl Meter {
                 NEXT.fetch_add(1, Ordering::Relaxed)
             },
             prev_ip_bytes: (0, 0),
+            prev_bridge: (0, 0),
         }
     }
     pub fn end_turn(&mut self, counters: &Counters, since: Instant, last: bool) {
@@ -234,13 +345,26 @@ impl Meter {
             .writes
             .bytes
             .saturating_sub(4 * self.totals.writes.frames);
+        // This is a count of skipped inspections, not an estimated CPU saving.
+        let checked = self.totals.bridge_visits.saturating_sub(self.prev_bridge.0);
+        let possible = self
+            .totals
+            .bridge_possible
+            .saturating_sub(self.prev_bridge.1);
+        debug_assert!(checked <= possible);
+        self.prev_bridge = (self.totals.bridge_visits, self.totals.bridge_possible);
+        // Fold the completed one-second window once, outside the per-turn path.
+        self.lifetime.merge(&self.window);
         *counters.sample.lock().unwrap_or_else(|e| e.into_inner()) = Some(Sample {
             at: now,
             instance: self.instance,
             rx_ip_bytes: rx.saturating_sub(self.prev_ip_bytes.0),
             tx_ip_bytes: tx.saturating_sub(self.prev_ip_bytes.1),
+            bridge_checked: checked,
+            bridge_skipped: possible.saturating_sub(checked),
             totals: self.totals,
             window: self.window,
+            lifetime: self.lifetime,
             cpu_permille,
             interval_ms: elapsed.as_millis() as u64,
         });
@@ -253,6 +377,22 @@ impl Meter {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn bridge_checks_are_per_window() {
+        let c = Counters::default();
+        let mut meter = Meter::new();
+        meter.totals.shard_peak = 2;
+        for i in 1..=2 {
+            meter.totals.bridge_possible += 21;
+            meter.totals.bridge_visits += i;
+            meter.end_turn(&c, Instant::now(), true);
+            let s = c.snapshot();
+            assert_eq!(s["schedule"]["checked"], i);
+            assert_eq!(s["schedule"]["skipped"], 21 - i);
+            assert_eq!(s["schedule"]["peak"], 2);
+        }
+    }
+
     #[test]
     fn bridge_errors_expose_only_reconciled_counts() {
         use std::io::ErrorKind;
@@ -313,6 +453,43 @@ mod tests {
         assert_eq!(m.snapshot()["rx_ip_bytes_window"], 0);
         assert_eq!(m.snapshot()["tx_ip_bytes_window"], 0);
         assert_ne!(w.instance, Meter::new().instance);
+    }
+    #[test]
+    fn queue_samples_do_not_include_poll_sentinels() {
+        let mut q = Ingress::default();
+        for n in [usize::MAX, 0, 127, 128, 511, 512, 959, 960, 1000] {
+            q.sample(n);
+        }
+        assert_eq!(q.samples, 7);
+        assert_eq!(q.peak, 1000);
+        assert_eq!((q.at_128, q.at_512, q.at_960), (6, 4, 2));
+    }
+    #[test]
+    fn merged_latency_is_weighted_by_turns_including_old_spikes() {
+        let mut fast = Window::default();
+        let mut slow = Window::default();
+        for _ in 0..98 {
+            fast.record(21);
+        }
+        for n in [5000, 5001, 25000, 25001] {
+            slow.record(n);
+        }
+        assert_eq!(fast.bound(99), 21);
+        fast.merge(&slow);
+        assert_eq!(fast.n, 102);
+        assert_eq!(fast.above(5000), 3);
+        assert_eq!(fast.above(25000), 1);
+        assert_eq!(fast.bound(99), 25000);
+        assert_eq!(fast.max_us, 25001);
+        let mut m = Meter::new();
+        let c = Counters::default();
+        for n in 1..=3 {
+            m.end_turn(&c, Instant::now(), true);
+            let s = c.snapshot();
+            assert_eq!(s["batch"]["turns"], n);
+            assert_eq!(s["turns"], n);
+            assert_eq!(s["turns_window"], 1);
+        }
     }
     #[test]
     fn quantile_bound_overflow_and_warmup() {

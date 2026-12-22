@@ -29,17 +29,87 @@ const CLOSING: Duration = Duration::from_secs(4);
 const FIN_GRACE: Duration = Duration::from_millis(20);
 const MAX_WAIT_MS: i32 = 50;
 const BATCH: usize = 128;
-const SHARDS: usize = 16;
+// While bulk TCP is busy, check for short replies at bounded intervals.
+// This splits the existing per-turn UDP budget, never increases it.
+const REPLY_QUANTUM: usize = 8;
+const INGRESS_STRIDE: usize = 16;
+const EGRESS_STRIDE: u64 = 8;
+pub(super) const SHARDS: usize = 64;
+const SOLO_PASSES: usize = 32;
+const SHARED_PASSES: usize = 16;
+const _: () = assert!(SHARDS.is_power_of_two() && SHARDS <= u64::BITS as usize);
+
+// One bit per socket set. Iteration costs one step per ready shard, even
+// when the other shards hold hundreds of idle connections.
+fn selected(mask: u64, first: usize) -> impl Iterator<Item = usize> {
+    let mut remaining = mask.rotate_right(first as u32);
+    std::iter::from_fn(move || {
+        if remaining == 0 {
+            return None;
+        }
+        let index = remaining.trailing_zeros() as usize;
+        remaining &= remaining - 1;
+        Some((first + index) % u64::BITS as usize)
+    })
+}
+
+#[derive(Default)]
+struct Schedule {
+    active: u64,
+    bridge: u64,
+    egress: u64,
+    timed: u64,
+}
+
+impl Schedule {
+    fn wake(&mut self, id: usize) {
+        self.bridge |= 1 << id;
+    }
+
+    fn clear(&mut self, id: usize) {
+        let keep = !(1 << id);
+        self.active &= keep;
+        self.bridge &= keep;
+        self.egress &= keep;
+        self.timed &= keep;
+    }
+
+    fn pending(&self) -> bool {
+        self.bridge | self.egress != 0
+    }
+}
+
+fn delay(until: SmolInstant, now: SmolInstant) -> i32 {
+    let ms = until.total_millis().saturating_sub(now.total_millis());
+    ms.clamp(1, MAX_WAIT_MS as i64) as i32
+}
+
 // Limit speculative reads to the small-flow case. With many sockets the
 // readiness queue is cheaper than probing TUN ahead of bridge notifications.
 const UPLOAD_PROBE_FLOWS: usize = 8;
 const UPLOAD_PROBE_BUDGET: u8 = 3;
 
+// Grow the batch only while receiving an upload burst. Quiet turns never
+// poll for imaginary traffic. UDP and timers still get service within a burst.
+const BULK_BYTES: u64 = 8192;
+const BULK_PACKETS: usize = 640;
+const BULK_TIME: Duration = Duration::from_micros(1050);
+const BULK_HOLD: u8 = 4;
+
+fn bulk_turns(previous: u8, bytes: u64, writers: usize, ready: bool) -> u8 {
+    if !ready {
+        0
+    } else if bytes >= BULK_BYTES {
+        if writers >= 4 { BULK_HOLD } else { 1 }
+    } else {
+        previous.saturating_sub(1)
+    }
+}
+
 struct Stack {
     iface: Interface,
     sockets: SocketSet<'static>,
-    active: usize,
-    dirty: bool,
+    flows: Vec<TcpBridgeFlow>,
     deadline: Option<SmolInstant>,
 }
 impl Stack {
@@ -69,8 +139,7 @@ impl Stack {
         Self {
             iface,
             sockets: SocketSet::new(Vec::new()),
-            active: 0,
-            dirty: false,
+            flows: Vec::new(),
             deadline: None,
         }
     }
@@ -103,7 +172,7 @@ fn shard(packet: &[u8]) -> Option<usize> {
     let dest = if ip_off == 20 { 36 } else { 16 };
     let addr = u32::from_be_bytes(packet[dest..dest + 4].try_into().ok()?);
     let hash = ports ^ host.rotate_left(11) ^ addr.rotate_left(7);
-    Some(((hash.wrapping_mul(0x9e37_79b1) >> 28) as usize) & (SHARDS - 1))
+    Some((hash.wrapping_mul(0x9e37_79b1) >> (32 - SHARDS.ilog2())) as usize)
 }
 
 // Only inspect flags on the rejection path. Never retain the original packet.
@@ -115,9 +184,129 @@ fn has_fragment_header(ip: &[u8]) -> bool {
     }
 }
 
+// One owner maintains both histograms. Count progressing transfers, excluding idle
+// TCP sessions. Each active flow owns one vote, moved on forward progress.
+// Time jumps expire the entire ring in O(1), even after suspend.
+const SLOTS: usize = 5;
+const SLOT_US: u64 = 5600;
+const START_CREDIT: usize = 16 * 1024;
+const DOWN_START: usize = 20 * 1024;
+const MIN_CREDIT: usize = 8 * 1024;
+const MAX_BUDGET: usize = 1280 * 1024;
+const MIXED_UP: usize = 720;
+const MIXED_DOWN: usize = 704;
+const DOWN: usize = 1184;
+const BURST_LIMIT: u64 = 256;
+const MIXED_LIMIT: u64 = 144;
+
+fn kernel_queue_size() -> Option<usize> {
+    let mut size: libc::c_int = 0;
+    let mut len = std::mem::size_of_val(&size);
+    // SAFETY: valid, writable c_int and length. No new value, read only.
+    let rc = unsafe {
+        libc::sysctlbyname(
+            c"net.link.ifqmaxlen".as_ptr(),
+            (&mut size as *mut libc::c_int).cast(),
+            &mut len,
+            std::ptr::null_mut(),
+            0,
+        )
+    };
+    if rc == 0 && len == std::mem::size_of_val(&size) && size > 0 {
+        Some(size as usize)
+    } else {
+        None
+    }
+}
+
+struct Recent {
+    budget: usize,
+    packets: usize,
+    tick: u64,
+    bins: [usize; SLOTS],
+    active: usize,
+}
+impl Recent {
+    fn new(mtu: usize, queue: Option<usize>) -> Self {
+        // if_tuntap copies the system default at creation. This is a hint
+        // rather than an exact measure of available slots. Reserve space for
+        // SYNs, datagrams, control packets, and the other direction's ACKs.
+        let packets = queue.unwrap_or(512).min(1024);
+        let payload = mtu.saturating_sub(96).min(1280);
+        let budget = (packets * payload).clamp(START_CREDIT, MAX_BUDGET);
+        Self {
+            budget,
+            packets,
+            tick: 0,
+            bins: [0; SLOTS],
+            active: 0,
+        }
+    }
+    fn advance(&mut self, at: Duration) {
+        let tick = at.as_micros() as u64 / SLOT_US + 1;
+        if tick <= self.tick {
+            return;
+        }
+        if tick - self.tick >= SLOTS as u64 {
+            self.active = 0;
+            self.bins.fill(0);
+        } else {
+            for idx in (self.tick + 1)..=tick {
+                self.active -= std::mem::take(&mut self.bins[idx as usize % SLOTS]);
+            }
+        }
+        self.tick = tick;
+    }
+    fn mark(&mut self, last: &mut u64) {
+        if *last == self.tick {
+            return;
+        }
+        if *last > 0 && self.tick - *last < SLOTS as u64 {
+            self.bins[*last as usize % SLOTS] -= 1;
+        } else {
+            self.active += 1;
+        }
+        *last = self.tick;
+        self.bins[self.tick as usize % SLOTS] += 1;
+    }
+    fn share(&self, bytes_per_packet: usize) -> usize {
+        // Per-flow credit, not a reservation. A sender may still consume
+        // its previously announced right edge. Limit only future growth.
+        let total = self
+            .budget
+            .min((self.packets * bytes_per_packet).max(START_CREDIT));
+        (total / self.active.max(1)).clamp(MIN_CREDIT, TCP_SOCKET_BUF_BYTES)
+    }
+    fn upload(&self, mixed: bool) -> usize {
+        let bytes = if mixed {
+            MIXED_UP
+        } else {
+            match self.active {
+                0..=9 => 1280,
+                10..=24 => 1248,
+                _ => 896,
+            }
+        };
+        self.share(bytes)
+    }
+    fn read_limit(&self, last: u64, share: usize) -> usize {
+        // Fallback poll and bridge reads must use the same threshold. A
+        // readable fd with no credit would otherwise cause a busy loop.
+        if self.fresh(last) {
+            share.min(DOWN_START)
+        } else {
+            share
+        }
+    }
+    fn fresh(&self, last: u64) -> bool {
+        last == 0 || self.tick.saturating_sub(last) >= SLOTS as u64
+    }
+}
+
 struct TcpBridgeFlow {
+    upload_tick: u64,
+    download_tick: u64,
     handle: SocketHandle,
-    shard: usize,
     peer: SocketAddr,
     original_dst: SocketAddr,
     bridge: Option<TcpStream>,
@@ -219,6 +408,22 @@ impl TunIo {
         ))
     }
 
+    fn drain_replies(&mut self, out: &mut Egress, remaining: &mut usize, limit: usize) {
+        if *remaining == 0 || out.depth() != 0 {
+            return;
+        }
+        for _ in 0..self.replies.len().min(*remaining).min(limit) {
+            let Ok(frame) = self.replies.try_recv() else {
+                break;
+            };
+            *remaining -= 1;
+            out.reply(frame);
+            if out.depth() != 0 {
+                break;
+            }
+        }
+    }
+
     fn incoming_udp(&self, ip: &[u8], totals: &mut Totals) {
         let Some(udp) = parse_l3_udp(ip) else {
             if has_fragment_header(ip) {
@@ -254,7 +459,7 @@ impl TunIo {
         let mut out = Egress::new(fd, mtu);
         let epoch = StdInstant::now();
         let mut stacks: Vec<_> = (0..SHARDS).map(|_| Stack::new(&mut out)).collect();
-        let mut flows: Vec<TcpBridgeFlow> = Vec::new();
+        let mut work = Schedule::default();
         let mut tuples = HashSet::new();
         let mut read_buf = vec![0u8; 65536 + 128];
         let mut fds = Vec::with_capacity(256);
@@ -264,6 +469,14 @@ impl TunIo {
         let mut rotate = 0usize;
         let mut poll_failures = 0;
         let mut burst = 0;
+        let mut bulk = 0;
+        let packets = kernel_queue_size();
+        let mut uploads = Recent::new(mtu, packets);
+        let mut downloads = Recent::new(mtu, packets);
+        let mut down_cap = DOWN_START;
+        // Record handles during the bridge walk; assigning a common limit
+        // afterwards avoids rewarding whichever shard happened to run first.
+        let mut progressed = Vec::with_capacity(SHARDS);
         let mut next_cleanup = StdInstant::now();
         while !stop.load(Ordering::Acquire) {
             if queue.is_none() {
@@ -278,26 +491,34 @@ impl TunIo {
                     events: libc::POLLIN,
                     revents: 0,
                 });
-                for flow in &mut flows {
-                    flow.poll_slot = None;
-                    let Some(bridge) = &flow.bridge else {
-                        continue;
-                    };
-                    let sock = stacks[flow.shard].sockets.get::<tcp::Socket>(flow.handle);
-                    let mut ev = 0;
-                    if !flow.bridge_eof && !flow.connecting && sock.can_send() {
-                        ev |= libc::POLLIN;
-                    }
-                    if flow.connecting || (!flow.bridge_write_shutdown && sock.can_recv()) {
-                        ev |= libc::POLLOUT;
-                    }
-                    if ev != 0 {
-                        flow.poll_slot = Some(fds.len());
-                        fds.push(libc::pollfd {
-                            fd: bridge.as_raw_fd(),
-                            events: ev,
-                            revents: 0,
-                        });
+                for id in selected(work.active, 0) {
+                    let stack = &mut stacks[id];
+                    for flow in &mut stack.flows {
+                        flow.poll_slot = None;
+                        let Some(bridge) = &flow.bridge else {
+                            continue;
+                        };
+                        let sock = stack.sockets.get::<tcp::Socket>(flow.handle);
+                        let mut ev = 0;
+                        if !flow.bridge_eof
+                            && !flow.connecting
+                            && sock.can_send()
+                            && sock.send_queue()
+                                < downloads.read_limit(flow.download_tick, down_cap)
+                        {
+                            ev |= libc::POLLIN;
+                        }
+                        if flow.connecting || (!flow.bridge_write_shutdown && sock.can_recv()) {
+                            ev |= libc::POLLOUT;
+                        }
+                        if ev != 0 {
+                            flow.poll_slot = Some(fds.len());
+                            fds.push(libc::pollfd {
+                                fd: bridge.as_raw_fd(),
+                                events: ev,
+                                revents: 0,
+                            });
+                        }
                     }
                 }
             }
@@ -305,7 +526,11 @@ impl TunIo {
             // back to kevent. An empty probe goes straight to the normal wait,
             // and a short budget keeps bridge events and timers responsive.
             let mut first_packet = None;
-            if burst != 0 && queue.is_some() && flows.len() <= UPLOAD_PROBE_FLOWS {
+            if burst != 0
+                && queue.is_some()
+                && tuples.len() <= UPLOAD_PROBE_FLOWS
+                && out.depth() == 0
+            {
                 // SAFETY: fd is the worker's nonblocking TUN. No other read
                 // overwrites this buffer until first_packet has been consumed.
                 let n = unsafe { libc::read(fd, read_buf.as_mut_ptr().cast(), read_buf.len()) };
@@ -323,19 +548,26 @@ impl TunIo {
                     burst = 0;
                 }
             }
-            if timeout > 0 && first_packet.is_none() {
+            // A queued retry already bounds the wait to 1 ms. Waking for
+            // more replies while blocked would spin and fill the retry FIFO.
+            if timeout > 0 && first_packet.is_none() && out.depth() == 0 {
                 // Publish our intention to sleep *before* testing the reply queue.
                 self.wake.armed.store(true, Ordering::SeqCst);
                 if !self.replies.is_empty() {
                     timeout = 0;
                 }
             }
+            // Count only time beyond the requested readiness wait. Idle
+            // sleeps and time spent servicing runnable work stay separate.
+            let waiting_since = StdInstant::now();
             let events = if first_packet.is_some() {
-                Ok((libc::POLLIN, 0, BATCH))
+                // Nonblocking reads and poll() do not report a queue depth.
+                Ok((libc::POLLIN, 0, usize::MAX))
             } else if let Some(q) = &mut queue {
-                q.wait(timeout, |idx, mask| {
-                    if let Some(f) = flows.get_mut(idx) {
+                q.wait(timeout, |(id, idx), mask| {
+                    if let Some(f) = stacks[id].flows.get_mut(idx) {
                         f.ready |= mask;
+                        work.wake(id);
                     }
                 })
             } else {
@@ -345,7 +577,7 @@ impl TunIo {
                 if rc < 0 {
                     Err(io::Error::last_os_error())
                 } else {
-                    Ok((fds[0].revents, fds[1].revents, BATCH))
+                    Ok((fds[0].revents, fds[1].revents, usize::MAX))
                 }
             };
             self.wake.armed.store(false, Ordering::Release);
@@ -354,6 +586,12 @@ impl TunIo {
                 break;
             }
             let t = &mut meter.totals;
+            if first_packet.is_none() {
+                let waited = started.saturating_duration_since(waiting_since);
+                let budget = Duration::from_millis(timeout.max(0) as u64);
+                let excess = waited.saturating_sub(budget).as_micros() as u64;
+                t.wait_excess_us = t.wait_excess_us.max(excess);
+            }
             let (tun_event, wake_event, pending) = match events {
                 Ok(e) => e,
                 Err(e) => {
@@ -383,15 +621,33 @@ impl TunIo {
                 while self.signal.recv(&mut byte).is_ok() {}
             }
             out.flush(started);
-            for _ in 0..self.replies.len().min(BATCH) {
-                let Ok(frame) = self.replies.try_recv() else {
-                    break;
-                };
-                out.reply(frame);
-            }
+            let mut replies_left = BATCH;
+            self.drain_replies(&mut out, &mut replies_left, BATCH);
             if tun_event & libc::POLLIN != 0 {
                 let batch_stamp = smol_at(epoch, started);
-                for _ in 0..pending.min(BATCH) {
+                t.ingress.sample(pending);
+                let before_batch = t.packets;
+                let quota = if bulk != 0 {
+                    BULK_PACKETS
+                } else if pending != usize::MAX && pending >= BATCH * 2 {
+                    224
+                } else {
+                    BATCH
+                };
+                t.ingress.bulk_turns += u64::from(quota > BATCH);
+                for nread in 0..pending.min(quota) {
+                    // A soft deadline checked once every two reply quanta.
+                    // Always process at least a normal batch when available.
+                    if nread >= BATCH
+                        && nread % (2 * INGRESS_STRIDE) == 0
+                        && (out.depth() > 0 || started.elapsed() >= BULK_TIME)
+                    {
+                        t.ingress.yields += 1;
+                        break;
+                    }
+                    if nread != 0 && nread % INGRESS_STRIDE == 0 && !self.replies.is_empty() {
+                        self.drain_replies(&mut out, &mut replies_left, REPLY_QUANTUM);
+                    }
                     // SAFETY: read_buf is valid for its entire length, fd remains owned here.
                     let n = first_packet.take().unwrap_or_else(|| unsafe {
                         libc::read(fd, read_buf.as_mut_ptr().cast(), read_buf.len())
@@ -425,20 +681,16 @@ impl TunIo {
                                 continue;
                             };
                             let stack = &mut stacks[id];
-                            stack.dirty = true;
+                            work.wake(id);
                             let mut new_flow = None;
                             if let Some(tuple) = is_tcp_syn_only(ip) {
                                 if !tuples.contains(&tuple) {
-                                    if flows.len() >= MAX_TCP {
+                                    if tuples.len() >= MAX_TCP {
                                         t.rejected += 1;
                                         continue;
                                     }
-                                    new_flow = accept_new_tcp_flow(
-                                        &mut stack.sockets,
-                                        id,
-                                        tuple.0,
-                                        tuple.1,
-                                    );
+                                    new_flow =
+                                        accept_new_tcp_flow(&mut stack.sockets, tuple.0, tuple.1);
                                     if new_flow.is_none() {
                                         t.rejected += 1;
                                         continue;
@@ -458,10 +710,11 @@ impl TunIo {
                                     t.rejects.syn += 1;
                                 } else {
                                     tuples.insert((flow.peer, flow.original_dst));
-                                    flows.push(flow);
-                                    stack.active += 1;
+                                    stack.flows.push(flow);
+                                    work.active |= 1 << id;
+                                    t.shard_peak = t.shard_peak.max(stack.flows.len());
                                     t.accepted += 1;
-                                    t.tcp_peak = t.tcp_peak.max(flows.len());
+                                    t.tcp_peak = t.tcp_peak.max(tuples.len());
                                 }
                             }
                         }
@@ -470,6 +723,7 @@ impl TunIo {
                         None => t.rejects.ip += 1,
                     }
                 }
+                t.ingress.full_batches += u64::from(t.packets - before_batch == quota as u64);
             }
 
             let now = StdInstant::now();
@@ -479,120 +733,190 @@ impl TunIo {
             if cleanup {
                 next_cleanup = now + Duration::from_millis(200);
             }
-            let mut i = 0;
             let queued = queue.is_some();
             let upload_before = t.to_bridge;
-            let mut revisit = false;
-            while i < flows.len() {
-                let flow = &mut flows[i];
-                let stack = &mut stacks[flow.shard];
-                let ready = if queued {
-                    std::mem::take(&mut flow.ready)
-                } else {
-                    flow.poll_slot.map(|idx| fds[idx].revents).unwrap_or(0)
-                };
-                if !stack.dirty && ready == 0 && !cleanup && !flow.revisit {
-                    i += 1;
-                    continue;
-                }
-                stack.dirty = true;
-                let sock = stack.sockets.get_mut::<tcp::Socket>(flow.handle);
-                flow.revisit = false;
-                let was = flow.bridge.as_ref().map(|s| s.as_raw_fd());
-                let waiting = flow.connecting || flow.write_blocked;
-                let remove = match pump(flow, sock, bridge_addr, ready, now, t) {
-                    Ok(remove) => remove,
-                    Err(error) => {
-                        t.bridge_errors.record(error.kind());
-                        // abort() only schedules the RST. Keep the socket in its
-                        // shard until egress consumes the tuple, otherwise a quiet
-                        // client may never discover that its local bridge failed.
-                        sock.abort();
-                        flow.bridge = None;
-                        flow.connecting = false;
-                        flow.forget_registration();
-                        flow.last_active = now;
-                        flow.revisit = true;
-                        false
+            t.bridge_possible += tuples.len() as u64;
+            let triggered = std::mem::take(&mut work.bridge);
+            let visit = if cleanup || !queued {
+                work.active
+            } else {
+                triggered & work.active
+            };
+            uploads.advance(now.saturating_duration_since(epoch));
+            downloads.advance(now.saturating_duration_since(epoch));
+            down_cap = downloads.share(if uploads.active > 0 { MIXED_DOWN } else { DOWN });
+            progressed.clear();
+            for id in selected(visit, 0) {
+                let stack = &mut stacks[id];
+                let flows = &mut stack.flows;
+                let mut i = 0;
+                while i < flows.len() {
+                    let flow = &mut flows[i];
+                    let ready = if queued {
+                        std::mem::take(&mut flow.ready)
+                    } else {
+                        flow.poll_slot.map(|idx| fds[idx].revents).unwrap_or(0)
+                    };
+                    if !queued && !cleanup && triggered & (1 << id) == 0 && ready == 0 {
+                        i += 1;
+                        continue;
                     }
-                };
-                revisit |= flow.revisit;
-                let current = if remove {
-                    None
-                } else {
-                    flow.bridge.as_ref().map(|s| s.as_raw_fd())
-                };
-                if let Some(q) = queue.as_mut() {
-                    // Writable sockets are the norm. Request a single notification
-                    // only for a pending connect or after the bridge returned EAGAIN.
-                    let need_write = flow.connecting || flow.write_blocked;
-                    if was != current {
-                        if let Some(old) = was {
-                            q.remove(old);
+                    work.egress |= 1 << id;
+                    t.bridge_visits += 1;
+                    let sock = stack.sockets.get_mut::<tcp::Socket>(flow.handle);
+                    flow.revisit = false;
+                    let was = flow.bridge.as_ref().map(|s| s.as_raw_fd());
+                    let waiting = flow.connecting || flow.write_blocked;
+                    let previous = t.to_bridge;
+                    let recv_before = t.from_bridge;
+                    let cap = downloads.read_limit(flow.download_tick, down_cap);
+                    let remove = match pump(flow, sock, bridge_addr, ready, now, t, cap) {
+                        Ok(remove) => remove,
+                        Err(error) => {
+                            t.bridge_errors.record(error.kind());
+                            // abort() only schedules the RST. Keep the socket in its
+                            // shard until egress consumes the tuple, otherwise a quiet
+                            // client may never discover that its local bridge failed.
+                            sock.abort();
+                            flow.bridge = None;
+                            flow.connecting = false;
+                            flow.forget_registration();
+                            flow.last_active = now;
+                            flow.revisit = true;
+                            false
                         }
+                    };
+                    // A blocked writer is not a new upload. Small probes
+                    // also must not divide the whole window budget.
+                    if !remove && t.to_bridge.saturating_sub(previous) >= 1024 {
+                        uploads.mark(&mut flow.upload_tick);
+                        progressed.push((id, flow.handle));
                     }
-                    if let Some(new) = current {
-                        let change = if was != current {
-                            q.insert(new, i, need_write)
-                        } else if need_write && (!waiting || ready & libc::POLLOUT != 0) {
-                            q.writable(new)
-                        } else {
-                            Ok(())
-                        };
-                        if change.is_err() {
-                            queue = None;
-                            t.poll_errors += 1;
-                            revisit = true;
-                        }
+                    if !remove && t.from_bridge.saturating_sub(recv_before) >= 1024 {
+                        downloads.mark(&mut flow.download_tick);
                     }
-                }
-                if !remove && current.is_some() && !flow.connecting {
-                    if flow.read_pending && sock.can_send() && !flow.bridge_eof
-                        || sock.can_recv() && !flow.write_blocked && !flow.bridge_write_shutdown
-                    {
-                        // A fairness budget ran out before EAGAIN. EV_CLEAR may
-                        // not fire again until we drain the remaining work.
-                        flow.revisit = true;
-                        revisit = true;
+                    if flow.revisit {
+                        work.wake(id);
                     }
-                }
-                if remove {
-                    flow.forget_registration();
-                    tuples.remove(&(flow.peer, flow.original_dst));
-                    stack.sockets.remove(flow.handle);
-                    stack.active -= 1;
-                    flows.swap_remove(i);
+                    let current = if remove {
+                        None
+                    } else {
+                        flow.bridge.as_ref().map(|s| s.as_raw_fd())
+                    };
                     if let Some(q) = queue.as_mut() {
-                        if let Some(s) = flows.get(i).and_then(|f| f.bridge.as_ref()) {
-                            q.moved(s.as_raw_fd(), i);
+                        // Writable sockets are the norm. Request a single notification
+                        // only for a pending connect or after the bridge returned EAGAIN.
+                        let need_write = flow.connecting || flow.write_blocked;
+                        if was != current {
+                            if let Some(old) = was {
+                                q.remove(old);
+                            }
+                        }
+                        if let Some(new) = current {
+                            let change = if was != current {
+                                q.insert(new, (id, i), need_write)
+                            } else if need_write && (!waiting || ready & libc::POLLOUT != 0) {
+                                q.writable(new)
+                            } else {
+                                Ok(())
+                            };
+                            if change.is_err() {
+                                queue = None;
+                                t.poll_errors += 1;
+                                work.wake(id);
+                            }
                         }
                     }
-                } else {
-                    i += 1;
+                    if !remove && current.is_some() && !flow.connecting {
+                        if flow.read_pending
+                            && sock.can_send()
+                            && sock.send_queue() < cap
+                            && !flow.bridge_eof
+                            || sock.can_recv() && !flow.write_blocked && !flow.bridge_write_shutdown
+                        {
+                            // A fairness budget ran out before EAGAIN. EV_CLEAR may
+                            // not fire again until we drain the remaining work.
+                            work.wake(id);
+                        }
+                    }
+                    if remove {
+                        flow.forget_registration();
+                        tuples.remove(&(flow.peer, flow.original_dst));
+                        stack.sockets.remove(flow.handle);
+                        flows.swap_remove(i);
+                        if let Some(q) = queue.as_mut() {
+                            if let Some(s) = flows.get(i).and_then(|f| f.bridge.as_ref()) {
+                                q.moved(s.as_raw_fd(), (id, i));
+                            }
+                        }
+                    } else {
+                        i += 1;
+                    }
+                }
+
+                if flows.is_empty() {
+                    stack.deadline = None;
+                    work.clear(id);
                 }
             }
-
-            // smoltcp emits at most one segment per socket per poll_egress call.
-            // Send bounded bursts before rebuilding the descriptor list, rotating
-            // the first shard and returning to reads after a packet budget.
-            let before = out.writes.frames;
-            let mut more = revisit;
-            let ts = smol_at(epoch, now);
-            let (first, count) = match flows.as_slice() {
-                [] => (0, 0),
-                [one] => (one.shard, 1),
-                _ => (rotate, SHARDS),
-            };
-            for j in 0..count {
-                let stack = &mut stacks[(first + j) % SHARDS];
-                if stack.active == 0 || (!stack.dirty && !stack.deadline.is_some_and(|d| d <= ts)) {
-                    continue;
+            let mixed = uploads.active > 0 && downloads.active > 0;
+            t.ingress.mixed_turns += u64::from(mixed);
+            t.ingress.download_peak = t.ingress.download_peak.max(downloads.active);
+            if !progressed.is_empty() {
+                let window = uploads.upload(mixed);
+                t.ingress.upload_peak = t.ingress.upload_peak.max(uploads.active);
+                t.ingress.limited_turns += u64::from(window < TCP_SOCKET_BUF_BYTES);
+                for &(id, handle) in &progressed {
+                    stacks[id]
+                        .sockets
+                        .get_mut::<tcp::Socket>(handle)
+                        .set_receive_limit(window);
                 }
-                stack.dirty = false;
-                for pass in 0..12 {
-                    if out.writes.frames - before >= 256 || out.depth() != 0 {
-                        stack.dirty = true;
-                        more = true;
+            }
+            // A bridge updates its own socket set. A due TCP timer only needs
+            // egress. Do not pump idle bridges again to finish a send burst.
+            let mut next = MAX_WAIT_MS;
+            let ts = smol_at(epoch, now);
+            for id in selected(work.timed & !work.egress, 0) {
+                if let Some(d) = stacks[id].deadline {
+                    if d <= ts {
+                        work.egress |= 1 << id;
+                    } else {
+                        next = next.min(delay(d, ts));
+                    }
+                }
+            }
+            out.allow = downloads.active >= 2 || (mixed && downloads.active >= 1);
+            let before = out.submitted;
+            let tx_limit = if mixed { MIXED_LIMIT } else { BURST_LIMIT };
+            let scheduled = work.egress;
+            // Longer bursts save waits with one sender. Keep the per-shard
+            // budget shorter when more than one socket set needs service.
+            let passes = if scheduled.is_power_of_two() {
+                SOLO_PASSES
+            } else {
+                SHARED_PASSES
+            };
+            let mut cursor = None;
+            let mut next_reply_check = EGRESS_STRIDE;
+            for id in selected(scheduled, rotate) {
+                if out.submitted - before >= tx_limit || out.depth() != 0 || out.full() {
+                    // Keep this and all remaining bits for the next turn.
+                    cursor = Some(id);
+                    break;
+                }
+                let stack = &mut stacks[id];
+                let bit = 1 << id;
+                work.timed &= !bit;
+                cursor.get_or_insert((id + 1) % SHARDS);
+                for _ in 0..passes {
+                    if out.submitted - before >= next_reply_check {
+                        if !self.replies.is_empty() {
+                            self.drain_replies(&mut out, &mut replies_left, REPLY_QUANTUM);
+                        }
+                        next_reply_check = out.submitted - before + EGRESS_STRIDE;
+                    }
+                    if out.submitted - before >= tx_limit || out.depth() != 0 || out.full() {
                         break;
                     }
                     if !matches!(
@@ -601,41 +925,28 @@ impl TunIo {
                             .poll_egress(ts, &mut out.device(None), &mut stack.sockets),
                         PollResult::SocketStateChanged
                     ) {
+                        work.egress &= !bit;
+                        stack.deadline = stack.iface.poll_at(ts, &stack.sockets);
+                        if let Some(d) = stack.deadline {
+                            work.timed |= bit;
+                            next = next.min(delay(d, ts));
+                        }
                         break;
                     }
-                    if pass == 11 {
-                        stack.dirty = true;
-                        more = true;
-                    }
-                }
-                if !stack.dirty {
-                    stack.deadline = stack.iface.poll_at(ts, &stack.sockets);
                 }
             }
-            rotate = (rotate + 1) % SHARDS;
+            rotate = cursor.unwrap_or(rotate);
             timeout = if out.depth() > 0 {
                 1
-            } else if more {
+            } else if work.pending() {
                 0
             } else {
-                MAX_WAIT_MS
+                next
             };
-            if timeout > 1 && !flows.is_empty() {
-                for j in 0..count {
-                    let stack = &stacks[(first + j) % SHARDS];
-                    if stack.active == 0 {
-                        continue;
-                    }
-                    if let Some(d) = stack.deadline {
-                        let ms = d.total_millis().saturating_sub(ts.total_millis());
-                        timeout = timeout.min(ms.clamp(1, MAX_WAIT_MS as i64) as i32);
-                    }
-                }
-            }
             burst = if burst > 0 {
                 burst - 1
             } else if t.to_bridge != upload_before
-                && flows.len() <= UPLOAD_PROBE_FLOWS
+                && tuples.len() <= UPLOAD_PROBE_FLOWS
                 && out.depth() == 0
                 && queue.is_some()
             {
@@ -643,15 +954,34 @@ impl TunIo {
             } else {
                 0
             };
+            bulk = bulk_turns(
+                bulk,
+                t.to_bridge.saturating_sub(upload_before),
+                uploads.active,
+                !cleanup && out.depth() == 0,
+            );
+            if let Some(q) = queue.as_mut() {
+                if q.upload_activity(bulk != 0 && uploads.active >= 20)
+                    .is_err()
+                {
+                    // The full poll path rebuilds descriptors on the next turn.
+                    queue = None;
+                    t.poll_errors += 1;
+                    timeout = 0;
+                }
+            }
+            out.turn();
             t.kqueue = queue.is_some();
-            t.tcp_active = flows.len();
+            t.tcp_active = tuples.len();
             t.in_depth = UDP_IN - self.udp_tx.capacity();
             t.out_depth = self.replies.len();
             t.writes = out.writes;
             t.write_depth = out.depth();
             meter.end_turn(&self.counters, started, false);
         }
-        for flow in &mut flows {
+        out.finish();
+        meter.totals.writes = out.writes;
+        for flow in stacks.iter_mut().flat_map(|s| &mut s.flows) {
             flow.forget_registration();
         }
         meter.end_turn(&self.counters, StdInstant::now(), true);
@@ -665,6 +995,7 @@ fn pump(
     ready: libc::c_short,
     now: StdInstant,
     t: &mut Totals,
+    cap: usize,
 ) -> io::Result<bool> {
     let state = sock.state();
     let elapsed = now.saturating_duration_since(flow.last_active);
@@ -749,11 +1080,15 @@ fn pump(
         flow.read_pending |= ready & (libc::POLLIN | libc::POLLERR | libc::POLLHUP) != 0;
         if !flow.bridge_eof && flow.read_pending {
             for _ in 0..4 {
-                if !sock.can_send() {
+                // Include unacknowledged data. If a receiver slows down, leave
+                // its unread bytes on the bridge; a TUN ACK wakes this shard.
+                let space = cap.saturating_sub(sock.send_queue());
+                if space == 0 || !sock.can_send() {
                     break;
                 }
                 let Ok(result) = sock.send(|buf| {
-                    let res = stream.read(buf);
+                    let amt = buf.len().min(space);
+                    let res = stream.read(&mut buf[..amt]);
                     (res.as_ref().copied().unwrap_or(0), res)
                 }) else {
                     break;
@@ -804,7 +1139,6 @@ fn pump(
 
 fn accept_new_tcp_flow(
     sockets: &mut SocketSet<'_>,
-    shard: usize,
     peer: SocketAddr,
     original_dst: SocketAddr,
 ) -> Option<TcpBridgeFlow> {
@@ -813,10 +1147,12 @@ fn accept_new_tcp_flow(
     let mut sock = tcp::Socket::new(rx, tx);
     sock.set_nagle_enabled(false);
     sock.set_ack_delay(None);
-    sock.listen(to_smol_endpoint(original_dst)).ok()?;
+    sock.listen(IpEndpoint::from(original_dst)).ok()?;
+    sock.set_receive_limit(START_CREDIT);
     Some(TcpBridgeFlow {
+        upload_tick: 0,
+        download_tick: 0,
         handle: sockets.add(sock),
-        shard,
         peer,
         original_dst,
         bridge: None,
@@ -900,22 +1236,6 @@ fn open_bridge(flow: &mut TcpBridgeFlow, addr: SocketAddr) -> io::Result<()> {
     Ok(())
 }
 
-fn to_smol_endpoint(addr: SocketAddr) -> IpEndpoint {
-    match addr {
-        SocketAddr::V4(v4) => {
-            let o = v4.ip().octets();
-            IpEndpoint::new(
-                IpAddress::Ipv4(Ipv4Address::new(o[0], o[1], o[2], o[3])),
-                v4.port(),
-            )
-        }
-        SocketAddr::V6(v6) => IpEndpoint::new(
-            IpAddress::Ipv6(Ipv6Address::from_octets(v6.ip().octets())),
-            v6.port(),
-        ),
-    }
-}
-
 fn smol_at(epoch: StdInstant, now: StdInstant) -> SmolInstant {
     let micros = now.duration_since(epoch).as_micros().min(i64::MAX as u128) as i64;
     SmolInstant::from_micros(micros)
@@ -923,6 +1243,79 @@ fn smol_at(epoch: StdInstant, now: StdInstant) -> SmolInstant {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn batch_extension_is_earned_and_expires() {
+        assert_eq!(bulk_turns(0, 8191, 64, true), 0);
+        assert_eq!(bulk_turns(0, 8192, 1, true), 1);
+        assert_eq!(bulk_turns(0, 8192, 4, true), BULK_HOLD);
+        assert_eq!(bulk_turns(2, 0, 4, true), 1);
+        assert_eq!(bulk_turns(0, 0, 1, true), 0);
+        assert_eq!(bulk_turns(BULK_HOLD, 9000, 10, false), 0);
+    }
+    #[test]
+    fn upload_votes_follow_recent_progress_only() {
+        let mut s = super::Recent::new(1500, Some(1024));
+        let mut flows = [0; 128];
+        s.advance(std::time::Duration::ZERO);
+        for tick in 0..300usize {
+            if tick == 131 {
+                s.advance(std::time::Duration::from_secs(100));
+            }
+            let now = (tick as u64 * super::SLOT_US) + if tick >= 131 { 100_000_000 } else { 0 };
+            s.advance(std::time::Duration::from_micros(now));
+            for i in 0..tick % 21 {
+                s.mark(&mut flows[(i * 107 + tick) % 128]);
+                s.mark(&mut flows[(i * 107 + tick) % 128]);
+            }
+            let expected = flows
+                .iter()
+                .filter(|&&v| v > 0 && s.tick - v < super::SLOTS as u64)
+                .count();
+            assert_eq!(s.active, expected);
+            assert_eq!(s.active, s.bins.iter().sum::<usize>());
+        }
+        s.advance(std::time::Duration::from_secs(200));
+        assert_eq!(s.active, 0);
+        assert_eq!(s.upload(false), super::TCP_SOCKET_BUF_BYTES);
+    }
+    #[test]
+    fn poll_and_pump_share_the_cold_start_limit() {
+        let mut recent = Recent::new(1500, Some(1024));
+        recent.advance(Duration::ZERO);
+        let mut seen = 0;
+        assert_eq!(recent.read_limit(seen, TCP_SOCKET_BUF_BYTES), DOWN_START);
+        recent.mark(&mut seen);
+        assert_eq!(
+            recent.read_limit(seen, TCP_SOCKET_BUF_BYTES),
+            TCP_SOCKET_BUF_BYTES
+        );
+        assert_eq!(recent.read_limit(seen, MIN_CREDIT), MIN_CREDIT);
+        recent.advance(Duration::from_micros(SLOT_US * SLOTS as u64));
+        assert_eq!(recent.read_limit(seen, TCP_SOCKET_BUF_BYTES), DOWN_START);
+        assert_eq!(recent.read_limit(seen, MIN_CREDIT), MIN_CREDIT);
+    }
+    #[test]
+    fn credit_caps_and_unknown_queue() {
+        let mut s = super::Recent::new(1500, Some(1024));
+        assert_eq!(s.budget, super::MAX_BUDGET);
+        assert_eq!(s.upload(false), super::TCP_SOCKET_BUF_BYTES);
+        s.active = 32;
+        assert_eq!(s.upload(false), 1024 * 896 / 32);
+        s.active = 64;
+        assert_eq!(s.upload(false), 1024 * 896 / 64);
+        s.active = 2048;
+        assert_eq!(s.upload(false), super::MIN_CREDIT);
+        assert_eq!(super::Recent::new(1500, None).budget, super::MAX_BUDGET / 2);
+        assert_eq!(
+            super::Recent::new(1500, Some(10)).budget,
+            super::START_CREDIT
+        );
+        assert_eq!(
+            super::Recent::new(usize::MAX, Some(usize::MAX)).budget,
+            super::MAX_BUDGET
+        );
+        assert!(super::Recent::new(576, Some(1024)).budget < super::MAX_BUDGET);
+    }
     use super::*;
     #[test]
     fn malformed_udp_and_fragments_have_separate_counts() {
@@ -997,6 +1390,91 @@ mod tests {
         assert_eq!(m.signal_errors.load(Ordering::Relaxed), 0);
     }
     #[test]
+    fn interleaved_udp_respects_turn_budget_and_order() {
+        let (a, b) = UnixDatagram::pair().unwrap();
+        a.set_read_timeout(Some(Duration::from_secs(1))).unwrap();
+        b.set_nonblocking(true).unwrap();
+        let mut out = Egress::new(b.as_raw_fd(), 1500);
+        let (mut w, _rx, reply, _) = TunIo::new().unwrap();
+        let src = "192.0.2.5:53".parse().unwrap();
+        let dst = "192.0.2.6:60000".parse().unwrap();
+        for n in 0..7_u8 {
+            reply(src, dst, &[n]).unwrap();
+        }
+        let mut left = 5;
+        w.drain_replies(&mut out, &mut left, 2);
+        assert_eq!((left, w.replies.len()), (3, 5));
+        w.drain_replies(&mut out, &mut left, BATCH);
+        w.drain_replies(&mut out, &mut left, BATCH);
+        assert_eq!((left, w.replies.len()), (0, 2));
+        left = BATCH;
+        w.drain_replies(&mut out, &mut left, BATCH);
+        assert_eq!((left, w.replies.len()), (BATCH - 2, 0));
+        let mut data = [0; 128];
+        for n in 0..7_u8 {
+            let len = a.recv(&mut data).unwrap();
+            let udp = parse_l3_udp(&data[4..len]).unwrap();
+            assert_eq!((udp.src, udp.dst, udp.payload), (src, dst, &[n][..]));
+        }
+    }
+
+    #[test]
+    fn rotation_and_deduplication_cover_the_high_bit() {
+        let mut w = Schedule::default();
+        for id in [0, 10, 10, SHARDS - 1] {
+            w.wake(id);
+        }
+        let order = |first| selected(w.bridge, first).collect::<Vec<_>>();
+        assert_eq!(order(0), [0, 10, SHARDS - 1]);
+        assert_eq!(order(1), [10, SHARDS - 1, 0]);
+        assert_eq!(order(SHARDS - 1), [SHARDS - 1, 0, 10]);
+        assert_eq!(selected(0, 4).count(), 0);
+        for start in 0..SHARDS {
+            let all: Vec<_> = selected(u64::MAX, start).collect();
+            assert_eq!(all.len(), 64);
+            assert_eq!(all[0], start);
+            assert_eq!(all.into_iter().collect::<HashSet<_>>().len(), 64);
+        }
+    }
+
+    #[test]
+    fn retiring_a_shard_preserves_other_events_and_timers() {
+        let mut w = Schedule {
+            active: 9,
+            bridge: 9,
+            egress: 9,
+            timed: 9,
+        };
+        w.clear(0);
+        assert_eq!((w.active, w.bridge, w.egress, w.timed), (8, 8, 8, 8));
+        assert!(w.pending());
+        w.clear(3);
+        assert!(!w.pending());
+        assert_eq!(w.timed, 0);
+        let now = SmolInstant::from_millis(100);
+        assert_eq!(delay(SmolInstant::from_millis(99), now), 1);
+        assert_eq!(delay(SmolInstant::from_millis(126), now), 26);
+        assert_eq!(delay(SmolInstant::from_millis(190), now), MAX_WAIT_MS);
+    }
+
+    #[test]
+    fn ipv6_ack_and_syn_reach_the_same_set() {
+        let mut packet = [0u8; 60];
+        packet[0] = 0x60;
+        packet[6] = 6;
+        packet[40..42].copy_from_slice(&37521u16.to_be_bytes());
+        packet[42..44].copy_from_slice(&443u16.to_be_bytes());
+        packet[52] = 0x50;
+        packet[53] = 2;
+        let id = shard(&packet).unwrap();
+        assert!(id < SHARDS);
+        packet[53] = 16;
+        assert_eq!(shard(&packet), Some(id));
+        packet[52] = 0x60;
+        assert!(shard(&packet).is_none());
+    }
+
+    #[test]
     fn tuple_partition_is_stable_and_rejects_fragments() {
         let mut packet = [0u8; 40];
         packet[0] = 0x45;
@@ -1024,7 +1502,7 @@ mod tests {
         let mut sockets = SocketSet::new(Vec::new());
         let peer = "192.0.2.10:51327".parse().unwrap();
         let dst = "198.51.100.10:443".parse().unwrap();
-        let mut flow = accept_new_tcp_flow(&mut sockets, 0, peer, dst).unwrap();
+        let mut flow = accept_new_tcp_flow(&mut sockets, peer, dst).unwrap();
         assert_eq!(
             open_bridge(&mut flow, dst).unwrap_err().kind(),
             io::ErrorKind::InvalidInput

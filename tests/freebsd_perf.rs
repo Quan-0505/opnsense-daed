@@ -7,7 +7,7 @@ use std::os::fd::{AsRawFd, OwnedFd};
 use std::os::unix::net::UnixDatagram;
 use std::sync::{
     Arc,
-    atomic::{AtomicBool, Ordering},
+    atomic::{AtomicBool, AtomicU64, Ordering},
 };
 use std::thread;
 use std::time::{Duration, Instant};
@@ -32,12 +32,47 @@ use smoltcp::time::Instant as T;
 use smoltcp::wire::{HardwareAddress, IpAddress, IpCidr, Ipv4Address};
 use tokio::sync::mpsc;
 
+// Only the synthetic client writes to this end of the Unix socket. A fast
+// injector may fill its local send buffer before the worker is scheduled.
+// Keep retries visible, bounded and inside the measured transfer time.
+static CLIENT_RETRIES: AtomicU64 = AtomicU64::new(0);
+fn inject(pipe: &UnixDatagram, frame: &[u8]) {
+    let mut first = None;
+    loop {
+        match pipe.send(frame) {
+            Ok(n) => {
+                assert_eq!(n, frame.len());
+                return;
+            }
+            Err(e)
+                if matches!(
+                    e.kind(),
+                    io::ErrorKind::WouldBlock | io::ErrorKind::Interrupted
+                ) || e.raw_os_error() == Some(libc::ENOBUFS) =>
+            {
+                assert!(
+                    first.get_or_insert_with(Instant::now).elapsed() < Duration::from_millis(100),
+                    "client injection blocked for 100 ms: {e}"
+                );
+                CLIENT_RETRIES.fetch_add(1, Ordering::Relaxed);
+                thread::sleep(Duration::from_micros(50));
+            }
+            Err(e) => panic!("client injection failed: {e}"),
+        }
+    }
+}
+
 fn thread_us() -> u64 {
+    cpu_us(libc::CLOCK_THREAD_CPUTIME_ID)
+}
+// Subtract client-side smoltcp work from the whole process. This includes
+// the optional return writer and excludes the initial SYN/accept burst.
+fn worker_us() -> u64 {
+    cpu_us(libc::CLOCK_PROCESS_CPUTIME_ID).saturating_sub(thread_us())
+}
+fn cpu_us(clock: libc::clockid_t) -> u64 {
     let mut t: libc::timespec = unsafe { std::mem::zeroed() };
-    assert_eq!(
-        unsafe { libc::clock_gettime(libc::CLOCK_THREAD_CPUTIME_ID, &mut t) },
-        0
-    );
+    assert_eq!(unsafe { libc::clock_gettime(clock, &mut t) }, 0);
     t.tv_sec as u64 * 1_000_000 + t.tv_nsec as u64 / 1000
 }
 struct Bench {
@@ -122,7 +157,10 @@ impl Bench {
         let stats = Value::Null;
         #[cfg(not(daed_original))]
         let stats = self.metrics.snapshot();
-        (cost, stats)
+        // Unlike transfer_cpu_us (process minus client), this timer initially
+        // covers only the owner thread. Add the joined writer exactly once.
+        let writer = stats["writer"]["cpu_us"].as_u64().unwrap_or(0);
+        (cost.saturating_add(writer), stats)
     }
 }
 fn wait_read(s: &UnixDatagram, ms: i32) -> bool {
@@ -159,7 +197,7 @@ fn udp_test(idle: usize, burst: usize) {
         for n in base..(base + 16).min(burst) {
             data[0..8].copy_from_slice(&(n as u64).to_be_bytes());
             let packet = l3_udp::encode_tun_udp_frame(src, dst, &data).unwrap();
-            b.pipe.send(&packet).unwrap();
+            inject(&b.pipe, &packet);
         }
         while seen < (base + 16).min(burst) {
             let pkt = b.ingress.blocking_recv().unwrap();
@@ -173,7 +211,7 @@ fn udp_test(idle: usize, burst: usize) {
     let (cpu, m) = b.finish();
     println!(
         "{}",
-        json!({"test":"udp","idle":idle,"median_us":samples[idle/2],"p95_us":samples[idle*95/100],"max_us":samples.last(),"packets":seen,"burst_us":us,"worker_us":cpu,"stats":m})
+        json!({"test":"udp","idle":idle,"median_us":samples[idle/2],"p95_us":samples[idle*95/100],"max_us":samples.last(),"packets":seen,"burst_us":us,"worker_us":cpu,"client_retries":CLIENT_RETRIES.load(Ordering::Relaxed),"stats":m})
     );
 }
 
@@ -181,6 +219,8 @@ struct Wire<'a> {
     pipe: &'a UnixDatagram,
     rx: [u8; 2048],
     tx: [u8; 2048],
+    pending: Option<Instant>,
+    replies_us: Vec<u64>,
 }
 struct Incoming<'a>(&'a [u8]);
 struct Outgoing<'a>(&'a UnixDatagram, &'a mut [u8]);
@@ -193,7 +233,7 @@ impl TxToken for Outgoing<'_> {
     fn consume<R, F: FnOnce(&mut [u8]) -> R>(self, len: usize, f: F) -> R {
         self.1[..4].copy_from_slice(&l3_udp::FREEBSD_AF_INET.to_be_bytes());
         let r = f(&mut self.1[4..4 + len]);
-        assert_eq!(self.0.send(&self.1[..len + 4]).unwrap(), len + 4);
+        inject(self.0, &self.1[..len + 4]);
         r
     }
 }
@@ -207,7 +247,24 @@ impl Device for Wire<'_> {
     where
         Self: 'a;
     fn receive(&mut self, _: T) -> Option<(Incoming<'_>, Outgoing<'_>)> {
-        let len = self.pipe.recv(&mut self.rx).ok()?;
+        let len = loop {
+            let size = self.pipe.recv(&mut self.rx).ok()?;
+            // The mix tests interleave a 64-byte UDP reply with bulk TCP.
+            // Check it before smoltcp consumes the next TCP packet.
+            if self.pending.is_some() && size >= 32 && self.rx[13] == 17 {
+                let elapsed = self.pending.take().unwrap().elapsed().as_micros() as u64;
+                let udp = l3_udp::parse_l3_udp(&self.rx[4..size]).unwrap();
+                assert_eq!(udp.src.port(), 53);
+                assert_eq!(udp.dst.port(), 59000);
+                assert_eq!(
+                    udp.payload,
+                    &(self.replies_us.len() as u64).to_be_bytes().repeat(8)
+                );
+                self.replies_us.push(elapsed);
+            } else {
+                break size;
+            }
+        };
         Some((
             Incoming(&self.rx[4..len]),
             Outgoing(self.pipe, &mut self.tx),
@@ -244,12 +301,14 @@ fn verify(buf: &[u8], key: &[u8], mut offset: usize) {
     }
 }
 fn tcp_test(count: usize, busy: usize, each: usize, upload: bool, half: bool) {
-    assert!(count <= 256 && busy > 0 && busy <= count);
+    assert!(count <= 1024 && busy > 0 && busy <= count);
     let b = Bench::new();
     let mut dev = Wire {
         pipe: &b.pipe,
         rx: [0; 2048],
         tx: [0; 2048],
+        pending: None,
+        replies_us: Vec::new(),
     };
     let mut iface = Interface::new(Config::new(HardwareAddress::Ip), &mut dev, T::ZERO);
     let local = IpAddress::Ipv4(Ipv4Address::new(192, 0, 2, 10));
@@ -265,21 +324,34 @@ fn tcp_test(count: usize, busy: usize, each: usize, upload: bool, half: bool) {
         let mut c = tcp::Socket::new(rx, tx);
         c.set_nagle_enabled(false);
         c.set_ack_delay(None);
-        c.connect(iface.context(), (remote, 443), (local, (24000 + i) as u16))
-            .unwrap();
+        // Keep the initial SYN train within the loopback listen backlog.
+        if i < 64 {
+            c.connect(iface.context(), (remote, 443), (local, (24000 + i) as u16))
+                .unwrap();
+        }
         handles.push(clients.add(c));
         servers.push(None);
         keys.push(block(i));
     }
+    let mut launched = count.min(64);
     let mut connected = 0;
+    let mut cpu_start = 0;
+    let mode = std::env::args().nth(1).unwrap();
+    let echo = mode == "echo";
+    let mut samples = Vec::new();
     let mut sent = vec![0usize; count];
     let mut recv = vec![0usize; count];
     let mut buf = [0u8; 16384];
     let born = Instant::now();
     // "up" exercises one client dispatch per poll; "stream" permits a train
     // of up to 16 sends before the same client waits for an ACK or a read.
-    let continuous = std::env::args().nth(1).as_deref() == Some("stream");
-    let reset = std::env::args().nth(1).as_deref() == Some("bridge-reset");
+    let continuous = matches!(mode.as_str(), "stream" | "mix-up");
+    let mixed = matches!(mode.as_str(), "mix-up" | "mix-down");
+    let mut next_probe = 0;
+    let client: SocketAddr = "192.0.2.10:59000".parse().unwrap();
+    let server: SocketAddr = "198.51.100.3:53".parse().unwrap();
+    let late_write = mode == "bridge-late";
+    let reset = mode == "bridge-reset" || late_write;
     let mut ready = None;
     let mut client_fin = vec![false; count];
     let mut server_fin = vec![false; count];
@@ -304,9 +376,99 @@ fn tcp_test(count: usize, busy: usize, each: usize, upload: bool, half: bool) {
             servers[idx] = Some(s);
             connected += 1;
         }
+        if connected == launched && launched < count {
+            let end = (launched + 64).min(count);
+            for i in launched..end {
+                clients
+                    .get_mut::<tcp::Socket>(handles[i])
+                    .connect(iface.context(), (remote, 443), (local, (24000 + i) as u16))
+                    .unwrap();
+            }
+            launched = end;
+            continue;
+        }
         if connected == count && ready.is_none() {
+            // All sockets are established on the worker. In a sparse load,
+            // scanning the idle *client* sockets per segment would measure the
+            // generator's O(n) poll instead of the gateway. Drop the idle generators
+            // without sending FIN or RST. FIN/RST keep the entire set.
+            if !half && !reset && busy < count && std::env::var_os("DAED_LAB_ALL_CLIENTS").is_none()
+            {
+                let mut running = SocketSet::new(Vec::new());
+                for handle in &mut handles[count - busy..] {
+                    let smoltcp::socket::Socket::Tcp(sock) = clients.remove(*handle);
+                    *handle = running.add(sock);
+                }
+                clients = running;
+            }
+            cpu_start = worker_us();
             ready = Some(Instant::now());
-            if reset {
+            if echo {
+                assert!((1..=100_000).contains(&each));
+                // One outstanding 64-byte message. Rotate over the last busy
+                // sockets to exercise both edges of a bridged connection.
+                for n in 0..each + 16 {
+                    let i = count - 1 - n % busy;
+                    let s = servers[i].as_mut().unwrap();
+                    let mut msg = [i as u8; 64];
+                    msg[..8].copy_from_slice(&(n as u64).to_be_bytes());
+                    let start = Instant::now();
+                    s.write_all(&msg).unwrap();
+                    let mut echoed = 0;
+                    let mut seen = 0;
+                    while seen < msg.len() {
+                        assert!(start.elapsed() < Duration::from_secs(1), "echo timeout");
+                        let time = T::from_micros(born.elapsed().as_micros() as i64);
+                        iface.poll(time, &mut dev, &mut clients);
+                        let socket = clients.get_mut::<tcp::Socket>(handles[i]);
+                        if socket.can_recv() {
+                            let k = socket.recv_slice(&mut buf).unwrap();
+                            assert_eq!(&buf[..k], &msg[echoed..echoed + k]);
+                            assert_eq!(socket.send_slice(&buf[..k]).unwrap(), k);
+                            echoed += k;
+                            continue;
+                        }
+                        match s.read(&mut buf) {
+                            Ok(k) => {
+                                assert_ne!(k, 0);
+                                assert_eq!(&buf[..k], &msg[seen..seen + k]);
+                                seen += k;
+                            }
+                            Err(e) if e.kind() == io::ErrorKind::WouldBlock => {
+                                // Wait on both directions. A 1 ms client polling
+                                // interval would dominate the latency measured here.
+                                let mut fds =
+                                    [b.pipe.as_raw_fd(), s.as_raw_fd()].map(|fd| libc::pollfd {
+                                        fd,
+                                        events: libc::POLLIN,
+                                        revents: 0,
+                                    });
+                                // SAFETY: both initialized descriptors remain open.
+                                unsafe {
+                                    libc::poll(fds.as_mut_ptr(), 2, 5);
+                                }
+                            }
+                            Err(e) => panic!("{e}"),
+                        }
+                    }
+                    assert_eq!(echoed, msg.len());
+                    if n >= 16 {
+                        samples.push(start.elapsed().as_micros() as u64);
+                    }
+                    if n == 15 {
+                        cpu_start = worker_us();
+                        ready = Some(Instant::now());
+                    }
+                }
+                break;
+            }
+            if late_write {
+                // Close the server completely, with no data pending in either direction.
+                // Once the FIN is seen, send again from the still-writable client.
+                for srv in servers.iter_mut().take(busy) {
+                    drop(srv.take().unwrap());
+                }
+            } else if reset {
                 // Force an abortive close on the test's own loopback sockets only.
                 // A completely idle client must still learn about this failure.
                 for srv in servers.iter_mut().take(busy) {
@@ -332,6 +494,17 @@ fn tcp_test(count: usize, busy: usize, each: usize, upload: bool, half: bool) {
         }
         if reset {
             if let Some(start) = ready {
+                if late_write {
+                    for k in 0..busy {
+                        let sock = clients.get_mut::<tcp::Socket>(handles[k]);
+                        if sock.state() == tcp::State::CloseWait
+                            && sock.send_queue() == 0
+                            && sock.can_send()
+                        {
+                            sent[k] += sock.send_slice(&keys[k][..64]).unwrap();
+                        }
+                    }
+                }
                 let closed = handles
                     .iter()
                     .take(busy)
@@ -339,7 +512,7 @@ fn tcp_test(count: usize, busy: usize, each: usize, upload: bool, half: bool) {
                     .count();
                 assert!(
                     start.elapsed() < Duration::from_secs(1),
-                    "only {closed}/{busy} idle clients received the connection reset within 1 s"
+                    "only {closed}/{busy} clients received the connection reset within 1 s"
                 );
                 if closed == busy {
                     // Check the surviving connections after the table has compacted.
@@ -495,8 +668,16 @@ fn tcp_test(count: usize, busy: usize, each: usize, upload: bool, half: bool) {
                     assert!(recv[k] <= each);
                 }
             }
-            if recv.iter().sum::<usize>() == each * busy {
-                break;
+            let delivered = recv.iter().sum::<usize>();
+            if delivered == each * busy {
+                if dev.pending.is_none() {
+                    break;
+                }
+            } else if mixed && dev.pending.is_none() && delivered >= next_probe {
+                let data = (dev.replies_us.len() as u64).to_be_bytes().repeat(8);
+                dev.pending = Some(Instant::now());
+                (b.reply)(server, client, &data).unwrap();
+                next_probe = delivered + 64 * 1024;
             }
         }
         if continuous && ready.is_some() {
@@ -515,13 +696,12 @@ fn tcp_test(count: usize, busy: usize, each: usize, upload: bool, half: bool) {
         }
     }
     let elapsed = ready.unwrap().elapsed();
+    let transfer_cpu = worker_us().saturating_sub(cpu_start);
     let setup = ready.unwrap().duration_since(born);
     if reset {
         // A reset reaches the client during egress, but the completed socket
         // leaves the flow table on the next pass. Wait for a later reply before
         // asking the worker to stop, without sleeping or inflating reset time.
-        let client: SocketAddr = "192.0.2.10:59000".parse().unwrap();
-        let server: SocketAddr = "198.51.100.3:53".parse().unwrap();
         (b.reply)(server, client, b"drained").unwrap();
         let deadline = Instant::now() + Duration::from_secs(1);
         loop {
@@ -539,14 +719,54 @@ fn tcp_test(count: usize, busy: usize, each: usize, upload: bool, half: bool) {
             }
         }
     }
+    let mut interleaved = dev.replies_us;
     let (cpu, m) = b.finish();
+    if mixed {
+        assert!(!interleaved.is_empty());
+        assert_eq!(m["udp_out"], interleaved.len() as u64);
+        interleaved.sort_unstable();
+        let q = |pct: usize| interleaved[(interleaved.len() * pct).div_ceil(100) - 1];
+        println!(
+            "{}",
+            json!({"test":mode,"connections":count,"active":busy,"bytes":each*busy,
+            "replies":interleaved.len(),"median_us":q(50),"p95_us":q(95),"p99_us":q(99),
+            "max_us":interleaved.last(),"elapsed_us":elapsed.as_micros() as u64,"transfer_cpu_us":transfer_cpu,
+            "worker_us":cpu,"client_retries":CLIENT_RETRIES.load(Ordering::Relaxed),"stats":m})
+        );
+        return;
+    }
+    if echo {
+        let bytes = ((each + 16) * 64) as u64;
+        assert_eq!(m["to_bridge_bytes"], bytes);
+        assert_eq!(m["from_bridge_bytes"], bytes);
+        samples.sort_unstable();
+        let q = |pct: usize| samples[(samples.len() * pct).div_ceil(100) - 1];
+        println!(
+            "{}",
+            json!({"test":"echo","connections":count,"active":busy,
+            "requests":each,"median_us":q(50),"p95_us":q(95),"p99_us":q(99),
+            "max_us":samples.last(),"worker_us":cpu, "transfer_cpu_us":transfer_cpu,
+            "elapsed_us":elapsed.as_micros() as u64,"client_retries":CLIENT_RETRIES.load(Ordering::Relaxed),"stats":m})
+        );
+        return;
+    }
     if reset {
         assert_eq!(m["bridge_errors"], busy);
         assert_eq!(m["tcp_active"], count - busy);
+        if late_write {
+            assert!(sent[..busy].iter().all(|&n| n >= 64));
+            assert_eq!(m["tcp_connected"], count);
+            assert_eq!(m["from_bridge_bytes"], ((count - busy) * 64) as u64);
+            let d = &m["bridge_details"];
+            assert_eq!(
+                d["pipe"].as_u64().unwrap() + d["reset"].as_u64().unwrap(),
+                busy as u64
+            );
+        }
         println!(
             "{}",
-            json!({"test":"bridge-reset","closed":busy,"survived":count-busy,
-            "worker_us":cpu,"elapsed_us":elapsed.as_micros() as u64,"stats":m})
+            json!({"test":mode,"closed":busy,"survived":count-busy,
+            "worker_us":cpu,"elapsed_us":elapsed.as_micros() as u64,"client_retries":CLIENT_RETRIES.load(Ordering::Relaxed),"stats":m})
         );
         return;
     }
@@ -556,13 +776,13 @@ fn tcp_test(count: usize, busy: usize, each: usize, upload: bool, half: bool) {
         assert_eq!(m["from_bridge_bytes"], bytes as u64);
         println!(
             "{}",
-            json!({"test":"halfclose","verified_both":bytes,"connections":count,"worker_us":cpu,"elapsed_us":elapsed.as_micros() as u64,"stats":m})
+            json!({"test":"halfclose","verified_both":bytes,"connections":count,"worker_us":cpu,"elapsed_us":elapsed.as_micros() as u64,"client_retries":CLIENT_RETRIES.load(Ordering::Relaxed),"stats":m})
         );
         return;
     }
     println!(
         "{}",
-        json!({"test":if continuous{"stream"}else if upload{"upload"}else{"download"},"connections":count,"active":busy,"bytes":each*busy,"setup_us":setup.as_micros() as u64,"elapsed_us":elapsed.as_micros() as u64,"worker_us":cpu,"stats":m})
+        json!({"test":if continuous{"stream"}else if upload{"upload"}else{"download"},"connections":count,"active":busy,"bytes":each*busy,"transfer_cpu_us":transfer_cpu,"setup_us":setup.as_micros() as u64,"elapsed_us":elapsed.as_micros() as u64,"worker_us":cpu,"client_retries":CLIENT_RETRIES.load(Ordering::Relaxed),"stats":m})
     );
 }
 fn main() {
@@ -570,11 +790,20 @@ fn main() {
     let val = |i: usize| args[i].parse::<usize>().unwrap();
     match args[1].as_str() {
         "udp" => udp_test(val(2), val(3)),
-        "bridge-reset" => tcp_test(val(2), val(3), 0, false, false),
-        "down" | "up" | "stream" => tcp_test(val(2), val(3), val(4), args[1] != "down", false),
+        "echo" => tcp_test(val(2), val(3), val(4), false, false),
+        "bridge-reset" | "bridge-late" => tcp_test(val(2), val(3), 0, false, false),
+        "down" | "up" | "stream" | "mix-up" | "mix-down" => tcp_test(
+            val(2),
+            val(3),
+            val(4),
+            !matches!(args[1].as_str(), "down" | "mix-down"),
+            false,
+        ),
         "client-fin" | "server-fin" => {
             tcp_test(val(2), val(3), val(4), args[1] == "client-fin", true)
         }
-        _ => panic!("expected udp, down, up, stream, client-fin, server-fin or bridge-reset"),
+        _ => panic!(
+            "expected udp, echo, mix-up, mix-down, down, up, stream, client-fin, server-fin, bridge-reset or bridge-late"
+        ),
     }
 }

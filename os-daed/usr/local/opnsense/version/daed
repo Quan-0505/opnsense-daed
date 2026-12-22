@@ -2,5 +2,5 @@
     "product_abi": "26.7",
     "product_id": "os-daed",
     "product_name": "Rust DAED",
-    "product_version": "3.7.0"
+    "product_version": "3.10.0"
 }

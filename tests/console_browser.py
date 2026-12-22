@@ -18,6 +18,14 @@ const perf = {
     state:"active", reactor:"kqueue", instance:1, interval_ms:1000, age_ms:150,
     rx_ip_bytes_window:15000, tx_ip_bytes_window:24000, turns_window:60, cpu_permille:30,
     work_p95_bound_us:100, work_max_us:620, tcp_active:2, tcp_capacity:2048, tcp_peak:4,
+    schedule:{shards:64,peak:2,checked:25,skipped:45},
+    carrier:{attached:4,choices:41,changed:8,unavailable:2,observed_retransmissions:3},
+    h2_tail:{state:'armed',sent:6,acked:5,early_retransmissions:3,limited:1,frame_bytes:3072,matched:4},
+    batch:{p99_us:750,max_us:35000,over_5ms:28,over_25ms:1,turns:12000,wait_excess_us:1720},
+    ingress:{samples:430,peak:980,at_128:22,at_512:5,at_960:1,full_batches:19,
+             bulk_turns:52,upload_peak:3,limited_turns:27,yields:7,download_peak:5,mixed_turns:22},
+    writer:{starts:1,fallback:0,full:17,pending:6,peak:146,capacity:208,
+            cpu_us:3140598,frames:905,groups:92,queue_max_us:3500,write_max_us:7900,slow_groups:2},
     tcp_accepted:45, tcp_rejected:0, half_open_expired:0, idle_expired:1, closing_expired:0,
     tun_backpressure:1, tun_retries_ok:2, tun_failed:0, tun_read_errors:0, tun_write_errors:0,
     tun_pending:0, tun_pending_peak:2, tun_pending_capacity:256, tun_queue_full:0,
@@ -34,7 +42,7 @@ window.$ = {
         const reply = {get:{daed:{general:{enabled:'1',scope_mode:'observe',lan_interfaces:{lan:{selected:1}}}}},
             interfaces:{interfaces:[{key:'lan',device:'vtnet1',descr:'LAN',cidr:'192.0.2.1/24'},
                                     {key:'opt1',device:'vlan42',descr:'VLAN',cidr:'198.51.100.1/24'}]},
-            status:{performance:perf,status:'observe',proc:{rss_mb:200.3},pf:{routes:4},nics:window.reportedNics},
+            status:{version:window.coreVersion,performance:perf,tun:window.testTun,status:'observe',proc:{rss_mb:200.3},pf:{routes:4},nics:window.reportedNics},
             diagnose:{checks:[{name:'控制通道',status:'pass',detail:'healthy'.repeat(20)}],
                       nics:[{device:'vtnet0',descr:'LAN',model:'Test Adapter',media:'1 Gbps',mtu:1500,
                              vlan_hwcsum:true,rxcsum:true,advice:'ok'}]},
@@ -473,6 +481,50 @@ def fixture_page(browser, web, dark=False):
     return page, errors, host
 
 
+def check_product_version(page):
+    from playwright.sync_api import expect
+
+    badge = page.locator(".page-content-head h1 > #daed-product-version")
+    star = page.locator(".menu-favorite-star")
+    expect(badge).to_have_count(0)
+    page.evaluate("window.favorite = document.querySelector('.menu-favorite-star')")
+
+    def refresh(value):
+        page.evaluate("""value => {
+            window.coreVersion = value;
+            document.dispatchEvent(new Event('visibilitychange'));
+        }""", value)
+
+    installed = json.loads((ROOT / "os-daed/usr/local/opnsense/version/daed").read_text())["product_version"]
+    for val in (installed, installed, "3.8.0", "3.10.1-rc.2"):
+        refresh(f"daed rust-native product {val} dae-core=hash profile=release")
+        expect(badge).to_have_text("v" + val)
+        expect(badge).to_be_visible()
+        assert badge.evaluate("n => n.nextElementSibling === window.favorite && n.tabIndex === -1")
+    for val in (None, "", 39, "dae-core=3.9.0", "daed rust-native product 3.9.0<img>"):
+        refresh(val)
+        expect(badge).to_have_count(0)
+    refresh(f"daed rust-native product {installed} dae-core=hash")
+    for width in (320, 375, 768, 1512, 2194):
+        page.set_viewport_size({"width": width, "height": 840})
+        assert badge.evaluate("""n => {
+            const rect=n.getBoundingClientRect(), heading=n.parentElement.getBoundingClientRect();
+            return rect.right <= innerWidth && rect.left > heading.left && rect.height < heading.height
+                && heading.height <= 26 && n.nextElementSibling.getBoundingClientRect().left >= rect.right - 1;
+        }"""), width
+    page.locator("#daed-tab-diagnose").click()
+    expect(badge).to_have_text("v" + installed)
+    page.locator("#daed-tab-overview").click()
+    assert star.evaluate("n=>n===window.favorite")
+    # Some OPNsense layouts omit the favorite control entirely.
+    refresh(None)
+    star.evaluate("n=>n.remove()")
+    refresh(f"daed rust-native product {installed} dae-core=hash")
+    expect(badge).to_have_count(1)
+    expect(badge).to_have_text("v" + installed)
+    print("product version, invalid fields, rollback, favorite and 5 sizes OK")
+
+
 def browser_check(browser, web, dark=False):
     from playwright.sync_api import expect
 
@@ -505,15 +557,65 @@ def browser_check(browser, web, dark=False):
     for width in (312, 367, 415, 560, 680, 1160):
         title = 'OPNsense'
         page.set_viewport_size({"width": width, "height": 820})
+        page.evaluate("() => { window.testTun = {counters_valid:true, odrop:13, idrop:0} }")
         page.locator('#srv-status-tag').click()
         expect(page.locator('#daed-tab-diagnose')).to_be_focused()
         expect(page.locator('#nic-tbody td[data-label]')).to_have_count(4)
         page.locator('#dp-details summary').click()
-        expect(page.locator('#dp-list .dp-pair')).to_have_count(19)
+        expect(page.locator('#dp-list .dp-pair')).to_have_count(54)
         pairs = page.locator('#dp-list .dp-pair')
-        for label, values in [("连接重置", "3 / 1"), ("拒绝连接", "2 / 4"), ("未处理的输入包", "7")]:
+        for label, values in [("连接重置", "3 / 1"), ("拒绝连接", "2 / 4"), ("未处理的输入包", "7"),
+                              ("单组连接峰值", "64 / 2"), ("窗口内桥接检查", "25 / 45"),
+                              ("内核至 DAED 累计丢包", "13"), ("DAED 至内核累计丢包", "0"),
+                              ("优选其他连接", "8 / 41"), ("无法采样", "2"), ("已监测", "4"),
+                              ("观察到的重传", "3"), ("符合辅助条件", "4"),
+                              ("单轮处理 P99", "≤ 750 µs"), ("启动后最长", "35.00 ms"),
+                              ("超过 5 / 25", "28 / 1"),
+                              ("待读包数采样峰值", "980"), ("达到 128 包", "22 / 430"),
+                              ("达到 512 / 960", "5 / 1"), ("扩大收包批次的轮数", "52"),
+                              ("读满批次", "19 / 7"), ("近期活跃上传", "3"), ("窗口限额", "27"),
+                              ("近期活跃下载", "5"), ("上下行同时活跃", "22"),
+                              ("回包线程已发送", "905 / 92"), ("未回报包数", "6 / 146"),
+                              ("回包队列容量", "208 包"), ("回包队列满时等待", "17"),
+                              ("回包线程累计 CPU", "3.14 s"),
+                              ("事件等待最长超时", "1.72 ms"), ("回包最长排队", "3.50 ms"),
+                              ("单批回写最长", "7.90 ms"), ("排队或回写超过", "2"),
+                              ("HTTP/2 尾包辅助", "已启用"), ("辅助帧已确认", "5 / 6"),
+                              ("超时前观察到重传", "3"), ("因限频跳过", "1")]:
             expect(pairs.filter(has_text=label).locator('b')).to_have_text(values)
         fits(page.locator('#dp-panel'))
+        fits(page.locator('#dp-list'))
+        if width == 312:
+            page.evaluate('''() => {
+                window.modernPerf = {h2_tail: perf.h2_tail, carrier: perf.carrier, ingress: perf.ingress, batch:perf.batch, writer:perf.writer};
+                delete perf.ingress; delete perf.batch; delete perf.writer;
+                perf.parallel_upload = {probes:31,hits:16};
+            }''')
+            expect(pairs).to_have_count(33, timeout=12000)
+            expect(pairs.filter(has_text="多路上传读到数据").locator("b")).to_have_text("16 / 31")
+            page.evaluate('''() => {
+                delete perf.h2_tail; delete perf.carrier; delete perf.parallel_upload;
+                delete window.testTun.odrop;
+            }''')
+            expect(pairs).to_have_count(23, timeout=12000)
+            expect(pairs.filter(has_text="内核至 DAED 累计丢包")).to_contain_text("未知")
+            expect(pairs.filter(has_text="优选其他连接")).to_have_count(0)
+            expect(pairs.filter(has_text="多路上传读到数据")).to_have_count(0)
+            # The 3.10.0 build includes the queue counters without the
+            # experimental carrier/HTTP2 counters from the earlier trial.
+            page.evaluate("""() => {
+                Object.assign(perf, window.modernPerf);
+                delete perf.h2_tail; delete perf.carrier;
+            }""")
+            expect(pairs).to_have_count(45, timeout=12000)
+            expect(pairs.filter(has_text="回包最长排队").locator("b")).to_have_text("3.50 ms")
+            expect(pairs.filter(has_text="HTTP/2 尾包辅助")).to_have_count(0)
+            fits(page.locator('#dp-list'))
+            page.evaluate("() => Object.assign(perf, window.modernPerf)")
+            expect(pairs).to_have_count(54, timeout=12000)
+            page.evaluate("() => { perf.h2_tail.state = 'stopped' }")
+            expect(pairs.filter(has_text="HTTP/2 尾包辅助")).to_contain_text("异常自动停用", timeout=12000)
+            page.evaluate("() => { perf.h2_tail.state = 'armed' }")
         page.locator('#dp-details summary').click()
         for node in ('html', '#daed-root', '#srv-summary', '#pane-diagnose'):
             fits(page.locator(node))
@@ -633,11 +735,15 @@ def browser_check(browser, web, dark=False):
     # parsed *after* the plugin script. No scrolling of the router itself.
     host = host.replace("</script><style>", (
         '</script><header class="page-head" style="position:fixed;top:0;height:61px;width:100%;z-index:2">'
-        '</header><section style="padding:122px 20px 74px"><style>'
+        '</header><header class="page-content-head" style="padding:78px 12px 0">'
+        '<h1 style="font:600 25px/1 sans-serif;margin:0">服务: Rust DAED'
+        '<i class="menu-favorite-star" style="display:inline-block;width:21px"></i></h1>'
+        '</header><section style="padding:19px 20px 74px"><style>'
     ), 1) + ('</section><footer class="page-foot" '
              'style="position:fixed;bottom:0;height:55px;width:100%;z-index:2"></footer>')
     page.route(HOST + "/ui/daed", lambda route: route.fulfill(content_type="text/html; charset=utf-8", body=host))
     page.reload()
+    check_product_version(page)
     check_workspace(page, frame, main, dialog)
     # A blocked storage write must not hand requests off to OPNsense's own /api.
     page.goto("about:blank")

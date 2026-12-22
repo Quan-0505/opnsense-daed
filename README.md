@@ -1,7 +1,13 @@
 # os-daed — 原生 OPNsense (FreeBSD 15.1) Rust DAED 插件
 
-本插件把 Rust DAED 接入 OPNsense，透明接管由 PF 和 FreeBSD TUN 共同完成。下文以插件 **3.7.0**、OPNsense 26.7、FreeBSD 15.1 amd64 为验收环境。插件、Rust 核心与内嵌面板各自有版本号。
+本插件把 Rust DAED 接入 OPNsense，透明接管由 PF 和 FreeBSD TUN 共同完成。下文以插件 **3.10.0**、OPNsense 26.7、FreeBSD 15.1 amd64 为验收环境。插件、Rust 核心与内嵌面板各自有版本号。OPNsense 页标题右侧的版本标识显示已安装核心的产品版本，例如 `v3.10.0`。它复用状态接口，升级或回退后随下一次刷新更新。读不到版本时隐藏，内嵌面板的版本单独计算。
 
+> **3.10.0 候选版**已打包，尚未安装。接手请先读[现场状态、已知问题与验收清单](STATUS.md)。构建与复测见[3.10.0 技术说明](docs/performance-3.10.0.md)，上轮回退原因见[3.9.0 实网结果](docs/performance-3.9.0.md#受保护试装与实网结果)。
+
+- [3.10.0 多核回包、窗口控制、时延分段和复测方法](docs/performance-3.10.0.md)
+- [3.9.0 的多路上传、共享连接和尾包试验](docs/performance-3.9.0.md)
+- [PF + TUN、cBPF 与 Netgraph 高负载实测](docs/datapath-bench-3.9.0.md)
+- [3.8.0 的 TUN 调度、Linux 同条件对照和偶发高延迟排查](docs/performance-3.8.0.md)
 - [3.7.0 的双出口域名自动发现、独立测速和回退](docs/egress-3.7.0.md)
 - [3.6.0 的按访问速度选路、旧 DNS 缓存与共享地址验收](docs/egress-3.6.0.md)
 - [3.5.0 的 GeoSite、GeoIP、DNS 与 PF 跨层核验](docs/crosslayer-3.5.0.md)
@@ -38,7 +44,7 @@
    - 直接运行于 OPNsense（FreeBSD 15.1 / OPNsense 26.7+）宿主机，无旁路由虚拟机、无单臂回流。
    - 完整复用 VLESS / XHTTP / Reality / Vision / AnyTLS / Trojan / Hysteria2 / TUIC / Shadowsocks / VMess、BoringSSL 抗量子握手、Sticky-IP 与路由/DNS 分流引擎。
    - 自动导出 FreeBSD 系统 CA 根证书（`SSL_CERT_FILE=/usr/local/share/certs/ca-root-nss.crt`），标准 TLS 节点与 Reality 节点均可即开即用。
-   - TUN 线程使用 kqueue 等待网卡、回包及本机 TCP 事件。注册或等待失败时可降级到 poll。TCP 四元组分入 16 个 smoltcp 套接字集合，每方向保留 256 KiB 环形缓冲区。本机 TCP 桥接直接读写环形缓冲区。TUN 正常写入复用发送缓冲区，受阻时才保留待写帧。
+   - TUN 主循环用 kqueue 等待网卡、回包及本机 TCP 事件，发生故障时回退到 poll。TCP 四元组分入 64 个 smoltcp 套接字集合，每方向保留 256 KiB 环形缓冲区。根据近期活跃传输分配接收窗口。连续回包时可启用一个独立线程，按顺序处理有界批次。
    - 「体检与网卡」显示 TUN 的 IP 流量、线程 CPU、每轮处理耗时、TCP 活跃数、UDP 队列、重试和错误。等待事件的时间不计入处理耗时，采样过期或线程退出时停止展示旧值。
 2. **网卡识别与故障恢复**
    - 在「内核旁路」选用「ChinaRoute · 统一国内 IPv4」后，防火墙 `<daed_route4>` 和 DAED 的 `geoip:cn` IPv4 规则共用经过检查的 ChinaRoute 快照，基础旁路、私网、Telegram、IPv6 和域名规则各自保留。自动同步只读防火墙别名，界面提供预览、核对和恢复上一版。现有其他安装可保留原模式。
@@ -67,11 +73,11 @@
 
 ### 常规安装
 
-以下命令用于常规维护窗口。在线环境请先阅读[受控升级和回退要求](docs/performance-3.2.0.md)，不要直接在在线网关运行刷新 WebGUI 和全局 PF 的常规安装脚本。
+以下 3.10.0 安装示例用于隔离验证。在线环境请先阅读[受控升级和回退要求](docs/performance-3.10.0.md#升级与回退)，不要直接在在线网关运行刷新 WebGUI 和全局 PF 的常规安装脚本。
 
 ```sh
 # 安装或升级（自动刷新菜单、ACL、模板、WebGUI 与 PF 锚点）
-pkg add -f os-daed-3.7.0.pkg
+pkg add -f os-daed-3.10.0.pkg
 
 # 查看已安装信息
 pkg info os-daed
@@ -99,7 +105,7 @@ python3 scripts/build-opnsense-pkg.py
 
 设置 `SOURCE_DATE_EPOCH` 可固定包内时间戳。默认版本来源为插件的 `opnsense/version/daed`。常规安装脚本会刷新 WebGUI 和防火墙。
 
-源码仓库包含移植补丁、插件和测试。完整打包需要另行准备匹配的核心和 Web 资源，参见[构建输入](docs/performance-3.2.0.md#构建输入)。没有这两项时，可用下列命令单独检查插件清单，生成的包仅供测试。
+源码仓库包含移植补丁、插件和测试。完整打包需要另行准备匹配的核心和 Web 资源，参见[构建输入](docs/performance-3.10.0.md#构建与复测)。没有这两项时，可用下列命令单独检查插件清单，生成的包仅供测试。
 
 ```sh
 python3 scripts/build-opnsense-pkg.py --skip-binary --skip-web --out os-daed-dryrun.pkg
@@ -109,7 +115,8 @@ python3 scripts/build-opnsense-pkg.py --skip-binary --skip-web --out os-daed-dry
 
 - `os-daed/`：OPNsense 原生 MVC 插件（菜单、ACL、模板、PF 钩子、rc.d、看门狗、newsyslog、lighttpd 反代与遥测助手）
 - `freebsd-tun/`：FreeBSD TUN + kqueue / poll 与 `smoltcp` + ARP MAC + PF `<daed_direct>` Rust 源码与单元测试
-- `patches/freebsd-port.patch`：基于 `rust-daed` 上游基线的完整 FreeBSD 移植补丁集
+- `patches/freebsd-port.patch` 包含 FreeBSD 移植。3.10.0 另需通过 `scripts/prepare-smoltcp.py` 准备独立的窗口补丁。
+- `tests/guest/queue/` 提供 FreeBSD 内核和 Linux 客户端两套隔离负载、逐字节校验及配对比较。
 - `scripts/build-opnsense-pkg.py`：跨平台标准 FreeBSD `.pkg` 打包工具
 - `scripts/install-opnsense.sh`：兼容式 tar 解压安装脚本
 - `patches/web-import-refresh.js` 在打包时修正连续导入后的刷新顺序。上游原始包和旧标签页需要的脚本保持完整。

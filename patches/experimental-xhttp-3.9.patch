@@ -1,0 +1,1373 @@
+diff --git a/crates/dae-resident-transport/src/freebsd_link/tail.rs b/crates/dae-resident-transport/src/freebsd_link/tail.rs
+new file mode 100644
+--- /dev/null
++++ b/crates/dae-resident-transport/src/freebsd_link/tail.rs
+@@ -0,0 +1,755 @@
++//! Optional HTTP/2 extension for a stalled, small final TCP flight on FreeBSD.
++//! No request replay. A single stream-zero, unsupported extension (RFC 9113
++//! section 5.5) supplies new sequence space for SACK feedback. Never inject
++//! into a frame body, a header block, an unfinished write or another protocol.
++use super::Sample;
++use serde_json::{Value, json};
++use std::future::Future;
++use std::io::{self, IoSlice};
++use std::os::fd::OwnedFd;
++use std::path::Path;
++use std::pin::Pin;
++use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
++use std::sync::{Arc, OnceLock};
++use std::task::{Context, Poll, ready};
++use std::time::Duration;
++use tokio::io::{AsyncRead, AsyncWrite, ReadBuf};
++use tokio::time::{self, Instant, Sleep};
++
++const ENABLE: &str = "/usr/local/etc/daed/h2-tail.enabled";
++const STOP: &str = "/usr/local/etc/daed/h2-tail.disabled";
++const MAGIC: &[u8; 24] = b"PRI * HTTP/2.0\r\n\r\nSM\r\n\r\n";
++const FRAME_LEN: usize = 3072;
++const GUARD: Duration = Duration::from_secs(2);
++const COOLDOWN: Duration = Duration::from_secs(8);
++const CONFIRM: Duration = Duration::from_millis(10);
++const FRAME: [u8; FRAME_LEN] = {
++    let mut b = [0; FRAME_LEN];
++    b[1] = ((FRAME_LEN - 9) >> 8) as u8;
++    b[2] = (FRAME_LEN - 9) as u8;
++    b[3] = 0x0b;
++    b
++};
++
++static TRIPPED: AtomicBool = AtomicBool::new(false);
++static SENT: AtomicU64 = AtomicU64::new(0);
++static ACKED: AtomicU64 = AtomicU64::new(0);
++static EARLY: AtomicU64 = AtomicU64::new(0);
++static LIMITED: AtomicU64 = AtomicU64::new(0);
++
++enum Gate {
++    Off,
++    Stopped,
++    Allowed(Vec<String>),
++}
++static GATE: OnceLock<Gate> = OnceLock::new();
++static MATCHED: AtomicU64 = AtomicU64::new(0);
++fn gate() -> &'static Gate {
++    GATE.get_or_init(|| {
++        use std::os::unix::fs::MetadataExt;
++        if !matches!(Path::new(STOP).try_exists(), Ok(false)) {
++            return Gate::Stopped;
++        }
++        if !std::fs::symlink_metadata(ENABLE)
++            .is_ok_and(|m| m.is_file() && m.uid() == 0 && m.mode() & 0o077 == 0 && m.len() <= 8192)
++        {
++            return Gate::Off;
++        }
++        let Ok(contents) = std::fs::read_to_string(ENABLE) else {
++            return Gate::Off;
++        };
++        parse_gate(&contents)
++    })
++}
++fn parse_gate(s: &str) -> Gate {
++    let mut ids = Vec::new();
++    for line in s.lines() {
++        if line.len() != 64 || !line.as_bytes().iter().all(u8::is_ascii_hexdigit) || ids.len() >= 64
++        {
++            return Gate::Off;
++        }
++        ids.push(line.to_ascii_lowercase());
++    }
++    if ids.is_empty() {
++        Gate::Off
++    } else {
++        Gate::Allowed(ids)
++    }
++}
++fn peer_id(host: &str, port: u16, sni: &str) -> Option<String> {
++    use sha2::{Digest, Sha256};
++    // Only allow pre-tested, fixed-IP peers. A subscription or DNS change
++    // does not extend the opt-in to another server. Never log these values.
++    let ip = host.parse::<std::net::IpAddr>().ok()?;
++    if port == 0 || sni.is_empty() || !sni.is_ascii() {
++        return None;
++    }
++    let identity = format!("h2-tail-v1\n{ip}\n{port}\n{}", sni.to_ascii_lowercase());
++    Some(format!("{:x}", Sha256::digest(identity.as_bytes())))
++}
++pub(crate) fn allowed(endpoint: &dae_resident_model::ResidentXhttpEndpointPlan) -> bool {
++    let Gate::Allowed(ids) = gate() else {
++        return false;
++    };
++    endpoint.reality.is_some()
++        && !TRIPPED.load(Ordering::Acquire)
++        && peer_id(
++            &endpoint.server_host,
++            endpoint.server_port,
++            &endpoint.server_name,
++        )
++        .is_some_and(|id| ids.contains(&id))
++}
++fn configured() -> bool {
++    matches!(gate(), Gate::Allowed(_))
++}
++
++pub(crate) fn stats() -> Value {
++    let early = EARLY.load(Ordering::Acquire);
++    let acked = ACKED.load(Ordering::Acquire);
++    let sent = SENT.load(Ordering::Relaxed);
++    json!({"state":if TRIPPED.load(Ordering::Acquire)||matches!(gate(),Gate::Stopped) {"stopped"} else if configured() {"armed"} else {"off"},
++           "sent":sent,"acked":acked,"early_retransmissions":early,"limited":LIMITED.load(Ordering::Relaxed),
++           "frame_bytes":FRAME_LEN,"matched":MATCHED.load(Ordering::Relaxed)})
++}
++
++fn trip() {
++    if !TRIPPED.swap(true, Ordering::AcqRel) && configured() {
++        // The in-memory breaker is authoritative. Preserve it across a watchdog
++        // restart when the administrator has opted in and storage is writable.
++        #[cfg(not(test))]
++        {
++            use std::os::unix::fs::OpenOptionsExt;
++            let _ = std::fs::OpenOptions::new()
++                .write(true)
++                .create_new(true)
++                .mode(0o600)
++                .open(STOP);
++        }
++    }
++}
++
++fn take_token() -> bool {
++    static BORN: OnceLock<std::time::Instant> = OnceLock::new();
++    static NEXT: AtomicU64 = AtomicU64::new(0);
++    let now = BORN
++        .get_or_init(std::time::Instant::now)
++        .elapsed()
++        .as_millis() as u64;
++    NEXT.try_update(Ordering::AcqRel, Ordering::Acquire, |next| {
++        (now >= next).then(|| now.saturating_add(1000))
++    })
++    .is_ok()
++}
++
++#[derive(Default)]
++struct Boundary {
++    preface: usize,
++    header: [u8; 9],
++    used: usize,
++    body: usize,
++    continuation: bool,
++    data: bool,
++    closed: bool,
++}
++impl Boundary {
++    fn can_insert(&self) -> bool {
++        !self.closed
++            && self.data
++            && self.preface == MAGIC.len()
++            && self.used == 0
++            && self.body == 0
++            && !self.continuation
++    }
++    // Inspect only the HTTP/2 preface and frame headers. Payload bytes are skipped.
++    fn consume(&mut self, mut b: &[u8]) {
++        while !b.is_empty() && !self.closed {
++            if self.preface < MAGIC.len() {
++                let n = b.len().min(MAGIC.len() - self.preface);
++                if b[..n] != MAGIC[self.preface..self.preface + n] {
++                    self.closed = true;
++                    return;
++                }
++                self.preface += n;
++                b = &b[n..];
++            } else if self.body > 0 {
++                let n = b.len().min(self.body);
++                self.body -= n;
++                b = &b[n..];
++            } else {
++                let n = b.len().min(9 - self.used);
++                self.header[self.used..self.used + n].copy_from_slice(&b[..n]);
++                self.used += n;
++                b = &b[n..];
++                if self.used != 9 {
++                    continue;
++                }
++                self.used = 0;
++                let h = self.header;
++                self.body = u32::from_be_bytes([0, h[0], h[1], h[2]]) as usize;
++                let kind = h[3];
++                if self.continuation != (kind == 9) || kind == 7 {
++                    self.closed = true;
++                    return;
++                }
++                self.continuation = matches!(kind, 1 | 5 | 9) && (h[4] & 4) == 0;
++                if matches!(kind, 0 | 1) && self.body > 0 {
++                    self.data = true;
++                }
++            }
++        }
++    }
++}
++
++#[derive(Clone, Copy)]
++struct Pending {
++    start: Instant,
++    target: u32,
++    rexmits: u32,
++    limit: Duration,
++    acknowledged: bool,
++}
++
++fn quiet(rtt: u32) -> Duration {
++    Duration::from_micros(
++        (u64::from(rtt) * 2)
++            .max(u64::from(rtt) + 48_000)
++            .clamp(65_000, 180_000),
++    )
++}
++
++fn eligible(s: Sample, elapsed: Duration) -> bool {
++    // Leave room for the TLS record as well as a small original flight.
++    // An already fast-recovering, persistently busy or flow-controlled sender
++    // gets no extra data. Accommodate FreeBSD's low timer resolution.
++    let room = s.flight.saturating_add(FRAME_LEN as u32 + 256);
++    (1100..=1500).contains(&s.mss)
++        && (1..=2 * s.mss).contains(&s.flight)
++        && s.window >= room
++        && s.cwnd >= room
++        && s.dupacks <= 1
++        && s.sent_to_edge
++        && s.rtt > 0
++        && s.rtt <= 90_000
++        && elapsed >= quiet(s.rtt)
++        && elapsed + Duration::from_micros(2 * u64::from(s.rtt) + 10_000)
++            < Duration::from_micros(u64::from(s.rto))
++}
++
++struct Probe {
++    fd: Arc<OwnedFd>,
++    boundary: Boundary,
++    write_pending: bool,
++    last_flush: Option<Instant>,
++    next: Option<Instant>,
++    timer: Pin<Box<Sleep>>,
++    confirm: Option<Sample>,
++    observe: Option<Pending>,
++    pos: Option<usize>,
++    allowed: Instant,
++}
++
++impl Probe {
++    fn new(fd: Arc<OwnedFd>) -> Self {
++        let now = Instant::now();
++        Self {
++            fd,
++            boundary: Boundary::default(),
++            write_pending: false,
++            last_flush: None,
++            next: None,
++            timer: Box::pin(time::sleep(GUARD)),
++            confirm: None,
++            observe: None,
++            pos: None,
++            allowed: now,
++        }
++    }
++    fn arm(&mut self, when: Instant, cx: &mut Context<'_>) {
++        if self.next.is_none_or(|next| next > when) {
++            self.next = Some(when);
++            self.timer.as_mut().reset(when);
++        }
++        if self.timer.as_mut().poll(cx).is_ready() {
++            cx.waker().wake_by_ref();
++        }
++    }
++    fn flushed(&mut self, cx: &mut Context<'_>) {
++        self.write_pending = false;
++        if self.boundary.can_insert() {
++            self.boundary.data = false;
++            self.confirm = None;
++            let now = Instant::now();
++            if now >= self.allowed && !TRIPPED.load(Ordering::Acquire) {
++                self.last_flush = Some(now);
++                self.arm(now + quiet(0), cx);
++            }
++        }
++    }
++    fn fail_if_recent(&self) {
++        if self.pos.is_some()
++            || self
++                .observe
++                .is_some_and(|p| !p.acknowledged || p.start.elapsed() < GUARD)
++        {
++            trip();
++        }
++    }
++    fn check_ack(&mut self, now: Instant, cx: &mut Context<'_>) {
++        let Some(mut p) = self.observe else { return };
++        if !p.acknowledged {
++            if let Some(s) = Sample::read(&self.fd) {
++                if s.una.wrapping_sub(p.target) < 1 << 31 {
++                    p.acknowledged = true;
++                    ACKED.fetch_add(1, Ordering::Release);
++                    if s.rexmits != p.rexmits && now.saturating_duration_since(p.start) < p.limit {
++                        EARLY.fetch_add(1, Ordering::Release);
++                    }
++                }
++            }
++        }
++        if now >= p.start + GUARD {
++            if !p.acknowledged {
++                trip();
++            }
++            self.observe = None;
++        } else {
++            self.observe = Some(p);
++            if !p.acknowledged {
++                self.arm((now + Duration::from_millis(50)).min(p.start + GUARD), cx);
++            }
++        }
++    }
++    fn due(&mut self, cx: &mut Context<'_>) -> bool {
++        if self.next.is_none() || self.timer.as_mut().poll(cx).is_pending() {
++            return false;
++        }
++        self.next = None;
++        let now = Instant::now();
++        self.check_ack(now, cx);
++        let Some(last) = self.last_flush.take() else {
++            return false;
++        };
++        if self.write_pending
++            || self.boundary.closed
++            || self.boundary.continuation
++            || self.boundary.body != 0
++            || self.boundary.used != 0
++            || now < self.allowed
++            || TRIPPED.load(Ordering::Acquire)
++        {
++            return false;
++        }
++        if now < last + quiet(0) {
++            self.last_flush = Some(last);
++            self.arm(last + quiet(0), cx);
++            return false;
++        }
++        let Some(s) = Sample::read(&self.fd) else {
++            return false;
++        };
++        if s.flight == 0 || s.rtt > 90_000 {
++            return false;
++        }
++        let elapsed = now.saturating_duration_since(last);
++        if elapsed < quiet(s.rtt) {
++            self.last_flush = Some(last);
++            self.arm(last + quiet(s.rtt), cx);
++            return false;
++        }
++        if !eligible(s, elapsed) {
++            return false;
++        }
++        let Some(prev) = self.confirm.take() else {
++            self.confirm = Some(s);
++            self.last_flush = Some(last);
++            self.arm(now + CONFIRM, cx);
++            return false;
++        };
++        if prev.una != s.una || prev.flight != s.flight || prev.rexmits != s.rexmits {
++            return false;
++        }
++        #[cfg(not(test))]
++        if !matches!(Path::new(STOP).try_exists(), Ok(false)) || !Path::new(ENABLE).is_file() {
++            TRIPPED.store(true, Ordering::Release);
++            return false;
++        }
++        if !take_token() {
++            LIMITED.fetch_add(1, Ordering::Relaxed);
++            return false;
++        }
++        self.allowed = now + COOLDOWN;
++        self.observe = Some(Pending {
++            start: now,
++            target: s.una.wrapping_add(s.flight).wrapping_add(FRAME_LEN as u32),
++            rexmits: s.rexmits,
++            limit: Duration::from_micros(u64::from(s.rto)).saturating_sub(elapsed),
++            acknowledged: false,
++        });
++        self.pos = Some(0);
++        true
++    }
++    // Once started, finish the exact same frame before servicing any further
++    // write (also across short writes, pending flushes and task cancellation).
++    fn drain<T: AsyncWrite + Unpin>(
++        &mut self,
++        inner: &mut T,
++        cx: &mut Context<'_>,
++    ) -> Poll<io::Result<()>> {
++        let Some(mut n) = self.pos else {
++            return Poll::Ready(Ok(()));
++        };
++        // Do not leave a partially written TLS record hanging forever if a
++        // peer stops reading. End only this carrier and disable the extension.
++        if let Some(m) = self.observe {
++            let deadline = m.start + GUARD;
++            if Instant::now() >= deadline {
++                trip();
++                return Poll::Ready(Err(io::ErrorKind::TimedOut.into()));
++            }
++            self.arm(deadline, cx);
++        }
++        while n < FRAME.len() {
++            match ready!(Pin::new(&mut *inner).poll_write(cx, &FRAME[n..])) {
++                Ok(0) => {
++                    trip();
++                    return Poll::Ready(Err(io::ErrorKind::WriteZero.into()));
++                }
++                Ok(sent) => {
++                    n += sent;
++                    self.pos = Some(n);
++                }
++                Err(e) => {
++                    trip();
++                    return Poll::Ready(Err(e));
++                }
++            }
++        }
++        if let Err(e) = ready!(Pin::new(inner).poll_flush(cx)) {
++            trip();
++            return Poll::Ready(Err(e));
++        }
++        SENT.fetch_add(1, Ordering::Relaxed);
++        self.pos = None;
++        self.arm(Instant::now() + Duration::from_millis(50), cx);
++        Poll::Ready(Ok(()))
++    }
++}
++impl Drop for Probe {
++    fn drop(&mut self) {
++        self.fail_if_recent();
++    }
++}
++
++pub(crate) struct Guarded<T> {
++    inner: T,
++    probe: Option<Box<Probe>>,
++}
++impl<T> Guarded<T> {
++    pub(crate) fn new(inner: T, socket: Option<Arc<OwnedFd>>, persistent: bool) -> Self {
++        let probe = socket
++            .filter(|_| persistent && configured() && !TRIPPED.load(Ordering::Acquire))
++            .map(|fd| {
++                MATCHED.fetch_add(1, Ordering::Relaxed);
++                Box::new(Probe::new(fd))
++            });
++        Self { inner, probe }
++    }
++}
++impl<T: AsyncWrite + Unpin> Guarded<T> {
++    fn finish_probe(&mut self, cx: &mut Context<'_>) -> Poll<io::Result<()>> {
++        if let Some(p) = self.probe.as_mut() {
++            p.drain(&mut self.inner, cx)
++        } else {
++            Poll::Ready(Ok(()))
++        }
++    }
++    fn before_write(&mut self, cx: &mut Context<'_>) -> Poll<io::Result<()>> {
++        ready!(self.finish_probe(cx))?;
++        if let Some(p) = self.probe.as_mut() {
++            p.write_pending = true;
++            p.confirm = None;
++            p.last_flush = None;
++        }
++        Poll::Ready(Ok(()))
++    }
++    fn after_write(&mut self, result: &io::Result<usize>, bufs: &[IoSlice<'_>]) {
++        let Some(p) = self.probe.as_mut() else {
++            return;
++        };
++        let Ok(mut left) = *result else {
++            p.fail_if_recent();
++            p.boundary.closed = true;
++            return;
++        };
++        p.write_pending = false;
++        for buf in bufs {
++            if left == 0 {
++                break;
++            }
++            let n = left.min(buf.len());
++            p.boundary.consume(&buf[..n]);
++            left -= n;
++        }
++    }
++}
++impl<T: AsyncRead + AsyncWrite + Unpin> AsyncRead for Guarded<T> {
++    fn poll_read(
++        self: Pin<&mut Self>,
++        cx: &mut Context<'_>,
++        buf: &mut ReadBuf<'_>,
++    ) -> Poll<io::Result<()>> {
++        let this = self.get_mut();
++        ready!(this.finish_probe(cx))?;
++        let before = buf.filled().len();
++        let result = Pin::new(&mut this.inner).poll_read(cx, buf);
++        if let Some(p) = this.probe.as_mut() {
++            match &result {
++                Poll::Ready(Ok(())) if buf.filled().len() > before || buf.remaining() == 0 => {}
++                Poll::Ready(_) => {
++                    p.fail_if_recent();
++                    p.boundary.closed = true;
++                }
++                Poll::Pending => {
++                    if p.due(cx) {
++                        ready!(p.drain(&mut this.inner, cx))?;
++                    }
++                }
++            }
++        }
++        result
++    }
++}
++impl<T: AsyncWrite + Unpin> AsyncWrite for Guarded<T> {
++    fn poll_write(
++        self: Pin<&mut Self>,
++        cx: &mut Context<'_>,
++        buf: &[u8],
++    ) -> Poll<io::Result<usize>> {
++        let this = self.get_mut();
++        ready!(this.before_write(cx))?;
++        let result = ready!(Pin::new(&mut this.inner).poll_write(cx, buf));
++        if this.probe.is_some() {
++            this.after_write(&result, &[IoSlice::new(buf)]);
++        }
++        Poll::Ready(result)
++    }
++    fn is_write_vectored(&self) -> bool {
++        self.inner.is_write_vectored()
++    }
++    fn poll_write_vectored(
++        self: Pin<&mut Self>,
++        cx: &mut Context<'_>,
++        bufs: &[IoSlice<'_>],
++    ) -> Poll<io::Result<usize>> {
++        let this = self.get_mut();
++        ready!(this.before_write(cx))?;
++        let result = ready!(Pin::new(&mut this.inner).poll_write_vectored(cx, bufs));
++        this.after_write(&result, bufs);
++        Poll::Ready(result)
++    }
++    fn poll_flush(self: Pin<&mut Self>, cx: &mut Context<'_>) -> Poll<io::Result<()>> {
++        let this = self.get_mut();
++        ready!(this.finish_probe(cx))?;
++        if let Some(p) = this.probe.as_mut() {
++            p.write_pending = true;
++        }
++        let result = ready!(Pin::new(&mut this.inner).poll_flush(cx));
++        if let Some(p) = this.probe.as_mut() {
++            if result.is_ok() {
++                p.flushed(cx);
++            } else {
++                p.fail_if_recent();
++                p.boundary.closed = true;
++            }
++        }
++        Poll::Ready(result)
++    }
++    fn poll_shutdown(self: Pin<&mut Self>, cx: &mut Context<'_>) -> Poll<io::Result<()>> {
++        let this = self.get_mut();
++        if let Some(p) = this.probe.as_mut() {
++            p.boundary.closed = true;
++            p.last_flush = None;
++        }
++        ready!(this.finish_probe(cx))?;
++        Pin::new(&mut this.inner).poll_shutdown(cx)
++    }
++}
++
++#[cfg(test)]
++mod tests {
++    use super::*;
++    use tokio::io::{AsyncReadExt, AsyncWriteExt};
++
++    fn frame(kind: u8, flags: u8, body: &[u8]) -> Vec<u8> {
++        let mut out = vec![0, 0, body.len() as u8, kind, flags, 0, 0, 0, 1];
++        out.extend(body);
++        out
++    }
++
++    // Invoke alone because a real breaker is process-wide and irreversible.
++    #[tokio::test]
++    #[ignore = "must run alone in a fresh test process"]
++    async fn disconnected_peer_disables_all_subsequent_probes() {
++        let fd = Arc::new(std::fs::File::open("/dev/null").unwrap().into());
++        let mut probe = Probe::new(Arc::clone(&fd));
++        probe.pos = Some(0);
++        let (io, peer) = tokio::io::duplex(37);
++        drop(peer);
++        let mut guarded = Guarded {
++            inner: io,
++            probe: Some(Box::new(probe)),
++        };
++        let _ = GATE.set(Gate::Allowed(vec!["0".repeat(64)]));
++        assert!(!TRIPPED.load(Ordering::Acquire));
++        assert!(guarded.flush().await.is_err());
++        assert_eq!(stats()["state"], "stopped");
++        let (other, _peer) = tokio::io::duplex(20);
++        assert!(Guarded::new(other, Some(fd), true).probe.is_none());
++    }
++    #[tokio::test]
++    #[ignore = "must run alone in a fresh test process"]
++    async fn stalled_extension_has_an_absolute_deadline() {
++        let mut probe = Probe::new(Arc::new(std::fs::File::open("/dev/null").unwrap().into()));
++        probe.pos = Some(0);
++        probe.observe = Some(Pending {
++            start: Instant::now(),
++            target: 10,
++            rexmits: 0,
++            limit: GUARD,
++            acknowledged: false,
++        });
++        let (io, _unread) = tokio::io::duplex(17);
++        let mut guarded = Guarded {
++            inner: io,
++            probe: Some(Box::new(probe)),
++        };
++        let result = time::timeout(GUARD + Duration::from_secs(1), guarded.flush())
++            .await
++            .unwrap();
++        assert_eq!(result.unwrap_err().kind(), io::ErrorKind::TimedOut);
++        assert_eq!(stats()["state"], "stopped");
++    }
++    #[test]
++    fn probe_opt_in_requires_a_tested_endpoint() {
++        assert!(matches!(parse_gate(""), Gate::Off));
++        assert!(matches!(parse_gate("wrong"), Gate::Off));
++        assert!(peer_id("unvalidated.example", 443, "test.example").is_none());
++        let ok = peer_id("192.0.2.1", 443, "TEST.example").unwrap();
++        assert_eq!(ok, peer_id("192.0.2.1", 443, "test.example").unwrap());
++        for other in [
++            peer_id("192.0.2.2", 443, "test.example"),
++            peer_id("192.0.2.1", 444, "test.example"),
++            peer_id("192.0.2.1", 443, "other.example"),
++        ] {
++            assert_ne!(ok, other.unwrap());
++        }
++        assert!(matches!(parse_gate(&(ok.clone() + "\n")), Gate::Allowed(_)));
++        assert!(matches!(parse_gate(&(ok + "\nbad\n")), Gate::Off));
++    }
++    #[test]
++    fn split_blocks_and_payloads_are_never_interleaved() {
++        let headers = frame(1, 0, b"abc");
++        let more = frame(9, 4, b"def");
++        let data = frame(0, 0, b"payload");
++        let mut b = Boundary::default();
++        for x in MAGIC.iter().chain(&headers).chain(&more[..more.len() - 1]) {
++            b.consume(&[*x]);
++            assert!(!b.can_insert());
++        }
++        b.consume(&more[more.len() - 1..]);
++        assert!(b.can_insert());
++        b.data = false;
++        for x in &data[..data.len() - 1] {
++            b.consume(&[*x]);
++            assert!(!b.can_insert());
++        }
++        b.consume(&data[data.len() - 1..]);
++        assert!(b.can_insert());
++        b.consume(&frame(7, 0, &[]));
++        assert!(!b.can_insert());
++        b.consume(&data);
++        assert!(!b.can_insert());
++    }
++    #[test]
++    fn wrong_preface_or_broken_header_chain_disables_extension() {
++        for pre in [b"bad".as_slice(), MAGIC] {
++            let mut b = Boundary::default();
++            b.consume(pre);
++            b.consume(&frame(1, 0, b"abc"));
++            b.consume(&frame(0, 0, b"should not get here"));
++            assert!(b.closed);
++            assert!(!b.can_insert());
++        }
++        assert_eq!(FRAME.len(), FRAME_LEN);
++        assert_eq!(
++            usize::from(u16::from_be_bytes([FRAME[1], FRAME[2]])),
++            FRAME.len() - 9
++        );
++        assert_eq!(FRAME[3], 0x0b);
++        assert!(FRAME[4..].iter().all(|x| *x == 0));
++    }
++    #[test]
++    fn congestion_time_and_flow_control_guards() {
++        let s = Sample {
++            rtt: 24_000,
++            rto: 300_000,
++            mss: 1448,
++            flight: 1000,
++            cwnd: 16384,
++            window: 65536,
++            sent_to_edge: true,
++            ..Sample::default()
++        };
++        let good = Duration::from_millis(100);
++        assert!(eligible(s, good));
++        assert!(!eligible(s, Duration::from_millis(62)));
++        assert!(!eligible(s, Duration::from_millis(245)));
++        for bad in [
++            Sample { flight: 0, ..s },
++            Sample { flight: 2897, ..s },
++            Sample { cwnd: 4000, ..s },
++            Sample { dupacks: 2, ..s },
++            Sample { rtt: 91_000, ..s },
++            Sample { window: 4000, ..s },
++            Sample {
++                sent_to_edge: false,
++                ..s
++            },
++        ] {
++            assert!(!eligible(bad, good));
++        }
++    }
++    #[tokio::test]
++    async fn short_writes_finish_extension_before_next_payload() {
++        let (inner, mut remote) = tokio::io::duplex(37);
++        let file = std::fs::File::open("/dev/null").unwrap();
++        let mut p = Probe::new(Arc::new(file.into()));
++        p.pos = Some(0);
++        let mut guarded = Guarded {
++            inner,
++            probe: Some(Box::new(p)),
++        };
++        let mut out = vec![0; FRAME_LEN + 4];
++        let (write, read) = tokio::join!(guarded.write_all(b"next"), remote.read_exact(&mut out));
++        write.unwrap();
++        read.unwrap();
++        assert_eq!(&out[..FRAME_LEN], FRAME.as_slice());
++        assert_eq!(&out[FRAME_LEN..], b"next");
++    }
++    #[tokio::test]
++    async fn new_write_cancels_the_previous_deadline() {
++        let (inner, _remote) = tokio::io::duplex(512);
++        let file = std::fs::File::open("/dev/null").unwrap();
++        let mut guarded = Guarded {
++            inner,
++            probe: Some(Box::new(Probe::new(Arc::new(file.into())))),
++        };
++        guarded.write_all(MAGIC).await.unwrap();
++        guarded.write_all(&frame(1, 4, b"abc")).await.unwrap();
++        guarded.flush().await.unwrap();
++        assert!(guarded.probe.as_ref().unwrap().last_flush.is_some());
++        guarded.write_all(&[0, 0]).await.unwrap();
++        assert!(guarded.probe.as_ref().unwrap().last_flush.is_none());
++    }
++}
+diff --git a/crates/dae-resident-transport/src/freebsd_link.rs b/crates/dae-resident-transport/src/freebsd_link.rs
+new file mode 100644
+--- /dev/null
++++ b/crates/dae-resident-transport/src/freebsd_link.rs
+@@ -0,0 +1,329 @@
++//! FreeBSD TCP observations for requests about to lease a pooled XHTTP/2 carrier.
++//! Never change the kernel stack, send application data, or move an existing stream.
++use serde_json::{Value, json};
++use std::os::fd::{AsRawFd, OwnedFd};
++use std::sync::atomic::{AtomicU64, Ordering, Ordering::Relaxed};
++use std::sync::{Arc, Weak};
++use std::time::{Duration, Instant};
++
++pub(crate) mod tail;
++pub fn tail_stats() -> Value {
++    tail::stats()
++}
++
++static PICKS: AtomicU64 = AtomicU64::new(0);
++static DIVERTED: AtomicU64 = AtomicU64::new(0);
++static UNAVAILABLE: AtomicU64 = AtomicU64::new(0);
++static RETRANSMITS: AtomicU64 = AtomicU64::new(0);
++static ATTACHED: AtomicU64 = AtomicU64::new(0);
++
++pub fn stats() -> Value {
++    // Outcomes follow the choice that produced them. Read totals last so a
++    // concurrent selection cannot make the sum exceed the observed total.
++    let changed = DIVERTED.load(Ordering::Acquire);
++    let unavailable = UNAVAILABLE.load(Ordering::Acquire);
++    json!({"attached": ATTACHED.load(Relaxed), "choices": PICKS.load(Relaxed),
++           "changed": changed, "unavailable": unavailable,
++           "observed_retransmissions": RETRANSMITS.load(Relaxed)})
++}
++
++// The cross-build may use libc's FreeBSD 12 bindings. FreeBSD 14/15 export
++// more TCP_INFO fields in the same 256 bytes. Do not reinterpret padding as a
++// sequence number on older kernels. Offsets are checked by the native ABI test.
++#[derive(Clone, Copy, Debug, Default)]
++struct Sample {
++    rto: u32,
++    sent_to_edge: bool,
++    rtt: u32,
++    variation: u32,
++    window: u32,
++    cwnd: u32,
++    mss: u32,
++    una: u32,
++    flight: u32,
++    rexmits: u32,
++    dupacks: u32,
++}
++
++impl Sample {
++    fn read(fd: &OwnedFd) -> Option<Self> {
++        let mut data = [0u8; 256];
++        let mut len = data.len() as libc::socklen_t;
++        // SAFETY: the descriptor is strongly owned for the entire call and
++        // data is a writable buffer of exactly the supplied size.
++        let ok = unsafe {
++            libc::getsockopt(
++                fd.as_raw_fd(),
++                libc::IPPROTO_TCP,
++                libc::TCP_INFO,
++                data.as_mut_ptr().cast(),
++                &mut len,
++            )
++        };
++        if ok != 0 || len as usize != data.len() {
++            return None;
++        }
++        Self::decode(&data)
++    }
++    fn decode(data: &[u8; 256]) -> Option<Self> {
++        if data[0] != 4 {
++            return None;
++        } // TCPS_ESTABLISHED
++        let word = |offset: usize| u32::from_ne_bytes(data[offset..offset + 4].try_into().unwrap());
++        let una = word(176);
++        let max = word(180);
++        let flight = max.wrapping_sub(una);
++        if (una == 0 && max == 0) || flight > (1 << 30) || word(16) == 0 || word(68) == 0 {
++            return None;
++        }
++        Some(Self {
++            rto: word(8),
++            sent_to_edge: word(108) == max,
++            rtt: word(68),
++            variation: word(72),
++            window: word(100),
++            cwnd: word(80),
++            mss: word(16),
++            una,
++            flight,
++            rexmits: word(120),
++            dupacks: word(192),
++        })
++    }
++}
++
++#[derive(Default)]
++pub(crate) struct Carrier {
++    socket: Weak<OwnedFd>,
++    seen: Option<(Instant, Sample)>,
++    slow_until: Option<Instant>,
++    waiting_since: Option<Instant>,
++}
++
++impl Carrier {
++    pub(crate) fn attach(socket: &Arc<OwnedFd>) -> Self {
++        ATTACHED.fetch_add(1, Relaxed);
++        Self {
++            socket: Arc::downgrade(socket),
++            seen: Sample::read(socket).map(|s| (Instant::now(), s)),
++            ..Self::default()
++        }
++    }
++    fn update(&mut self, now: Instant, s: Sample) {
++        if let Some((when, last)) = self.seen {
++            let age = now.saturating_duration_since(when);
++            let lost = s.rexmits.wrapping_sub(last.rexmits);
++            if lost > 0 && lost < 1 << 31 {
++                RETRANSMITS.fetch_add(u64::from(lost), Relaxed);
++                // An old loss on a long idle connection is not a current stall.
++                if age < Duration::from_secs(2) {
++                    self.slow_until = Some(
++                        now + Duration::from_micros(
++                            u64::from(s.rtt).saturating_mul(6).clamp(200_000, 1_000_000),
++                        ),
++                    );
++                }
++            }
++            if last.una != s.una || last.flight == 0 || age > Duration::from_secs(2) {
++                self.waiting_since = None;
++            }
++        }
++        if s.flight == 0 {
++            self.waiting_since = None;
++        } else {
++            self.waiting_since.get_or_insert(now);
++        }
++        self.seen = Some((now, s));
++    }
++
++    fn rank(&mut self, now: Instant, leases: i32) -> Option<(u8, u32)> {
++        let fd = self.socket.upgrade()?;
++        if self
++            .seen
++            .is_none_or(|(when, _)| now.saturating_duration_since(when) >= Duration::from_millis(4))
++        {
++            self.update(now, Sample::read(&fd)?);
++        }
++        Some(self.score(now, leases))
++    }
++
++    fn score(&self, now: Instant, leases: i32) -> (u8, u32) {
++        let s = self.seen.unwrap().1;
++        let late = self.waiting_since.is_some_and(|since| {
++            now.saturating_duration_since(since)
++                >= Duration::from_micros(
++                    (u64::from(s.rtt) * 2 + u64::from(s.variation)).clamp(55_000, 450_000),
++                )
++        });
++        // A zero receive window also blocks a new stream when the previous
++        // segment has already been acknowledged.
++        let blocked = s.window == 0 || (s.flight > 0 && (late || s.dupacks >= 2));
++        let recovering = self.slow_until.is_some_and(|limit| now < limit);
++        let busy = s.flight > 0 && (s.flight >= s.mss.saturating_mul(3) || s.flight >= s.cwnd / 2);
++        let tier = if blocked {
++            3
++        } else if recovering {
++            2
++        } else if busy {
++            1
++        } else {
++            0
++        };
++        // Keep the original random tie break when latency and load are similar.
++        let cost = s.rtt.min(2_000_000)
++            + s.variation.min(200_000) / 2
++            + (leases.clamp(0, 32) as u32) * 5_000
++            + if s.flight > 0 { 12_000 } else { 0 };
++        (tier, cost)
++    }
++}
++
++fn better(a: (u8, u32), b: (u8, u32)) -> bool {
++    a.0 < b.0 || (a.0 == b.0 && a.1.saturating_add(10_000) < b.1)
++}
++
++pub(crate) fn choose(
++    candidates: &[usize],
++    start: usize,
++    mut get: impl FnMut(usize, Instant) -> Option<(u8, u32)>,
++) -> usize {
++    let original = candidates[start];
++    if candidates.len() == 1 {
++        return original;
++    }
++    PICKS.fetch_add(1, Relaxed);
++    let now = Instant::now();
++    let Some(mut score) = get(original, now) else {
++        UNAVAILABLE.fetch_add(1, Ordering::Release);
++        return original;
++    };
++    let mut choice = original;
++    // Bound synchronous TCP_INFO samples even on custom large pools.
++    for offset in 1..candidates.len().min(4) {
++        let i = candidates[(start + offset) % candidates.len()];
++        if let Some(s) = get(i, now) {
++            if better(s, score) {
++                score = s;
++                choice = i;
++            }
++        }
++    }
++    if choice != original {
++        DIVERTED.fetch_add(1, Ordering::Release);
++    }
++    choice
++}
++
++pub(crate) fn rank(carrier: &mut Carrier, now: Instant, leases: i32) -> Option<(u8, u32)> {
++    carrier.rank(now, leases)
++}
++
++#[cfg(test)]
++mod tests {
++    use super::*;
++    fn ok() -> Sample {
++        Sample {
++            rtt: 23000,
++            variation: 2000,
++            window: 65535,
++            mss: 1460,
++            cwnd: 14600,
++            una: 100,
++            ..Default::default()
++        }
++    }
++    #[test]
++    fn recent_loss_expires_and_stale_history_does_not_poison() {
++        let now = Instant::now();
++        let mut c = Carrier::default();
++        let mut s = ok();
++        c.update(now, s);
++        s.rexmits += 1;
++        c.update(now, s);
++        assert_eq!(c.score(now, 0).0, 2);
++        assert_eq!(c.score(now + Duration::from_secs(1), 0).0, 0);
++        s.rexmits += 1;
++        let later = now + Duration::from_secs(4);
++        c.update(later, s);
++        assert_eq!(c.score(later, 0).0, 0);
++    }
++    #[test]
++    fn blocked_or_busy_carrier_recovers_after_ack() {
++        let now = Instant::now();
++        let mut c = Carrier::default();
++        let mut s = ok();
++        s.flight = 5000;
++        c.update(now, s);
++        assert_eq!(c.score(now, 0).0, 1);
++        let later = now + Duration::from_millis(60);
++        c.update(later, s);
++        assert_eq!(c.score(later, 0).0, 3);
++        s.una += 5000;
++        s.flight = 20;
++        c.update(later, s);
++        assert_eq!(c.score(later, 0).0, 0);
++        s.window = 0;
++        c.update(later, s);
++        assert_eq!(c.score(later, 0).0, 3);
++        s.flight = 0;
++        c.update(later, s);
++        assert_eq!(c.score(later, 0).0, 3);
++        s.window = 4096;
++        c.update(later, s);
++        assert_eq!(c.score(later, 0).0, 0);
++    }
++    #[test]
++    fn choice_is_bounded_ties_stay_random_and_unknown_stays_original() {
++        let eligible = [7, 8, 2, 6, 1];
++        assert_eq!(choose(&eligible, 1, |_, _| None), 8);
++        assert_eq!(
++            choose(&eligible, 0, |i, _| Some((0, 30000 + 100 * i as u32))),
++            7
++        );
++        assert_eq!(
++            choose(&eligible, 0, |i, _| Some((
++                if i == 7 { 3 } else { 0 },
++                30000
++            ))),
++            8
++        );
++        assert_eq!(
++            choose(&eligible, 4, |i, _| Some((
++                0,
++                if i == 2 { 26000 } else { 79000 }
++            ))),
++            2
++        );
++        assert_eq!(choose(&[4], 0, |_, _| panic!()), 4);
++        let mut n = 0;
++        choose(&eligible, 4, |_, _| {
++            n += 1;
++            Some((1, 1))
++        });
++        assert_eq!(n, 4);
++    }
++    #[test]
++    fn info_handles_sequence_wrap_and_absent_fields() {
++        let mut b = [0u8; 256];
++        b[0] = 4;
++        let set = |b: &mut [u8], n: usize, v: u32| b[n..n + 4].copy_from_slice(&v.to_ne_bytes());
++        set(&mut b, 16, 1400);
++        set(&mut b, 68, 25000);
++        assert!(Sample::decode(&b).is_none());
++        set(&mut b, 176, u32::MAX - 99);
++        set(&mut b, 180, 13);
++        assert_eq!(Sample::decode(&b).unwrap().flight, 113);
++    }
++    #[test]
++    fn native_tcp_info_and_owner_lifetime() {
++        use std::net::{TcpListener, TcpStream};
++        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
++        let client = TcpStream::connect(listener.local_addr().unwrap()).unwrap();
++        let (_peer, _) = listener.accept().unwrap();
++        let socket = Arc::new(OwnedFd::from(client));
++        let mut c = Carrier::attach(&socket);
++        assert!(c.rank(Instant::now(), 0).is_some());
++        drop(socket);
++        assert!(c.rank(Instant::now(), 0).is_none());
++    }
++}
+diff --git a/crates/dae-resident-transport/src/lib.rs b/crates/dae-resident-transport/src/lib.rs
+--- a/crates/dae-resident-transport/src/lib.rs
++++ b/crates/dae-resident-transport/src/lib.rs
+@@ -24,6 +24,8 @@
+ mod dns_ports;
+ mod dns_request;
+ mod dns_tcp_wire;
++#[cfg(target_os = "freebsd")]
++pub mod freebsd_link;
+ mod grpc_common;
+ mod h2_carrier_owner;
+ mod h2_stream;
+diff --git a/crates/dae-resident-transport/src/tls_client/async_client.rs b/crates/dae-resident-transport/src/tls_client/async_client.rs
+--- a/crates/dae-resident-transport/src/tls_client/async_client.rs
++++ b/crates/dae-resident-transport/src/tls_client/async_client.rs
+@@ -11,6 +11,17 @@
+         match &mut self.engine {
+             AsyncVlessTlsEngine::Boring { tls } | AsyncVlessTlsEngine::RealityBoring { tls } => tls,
+         }
++    }
++
++    #[cfg(target_os = "freebsd")]
++    pub(crate) fn observation_socket(&mut self) -> Option<std::os::fd::OwnedFd> {
++        use std::os::fd::AsFd;
++        self.tls_mut()
++            .get_mut()
++            .raw_mut()
++            .as_fd()
++            .try_clone_to_owned()
++            .ok()
+     }
+
+     pub fn enable_vision_record_handoff(&mut self) {
+diff --git a/crates/dae-resident-transport/src/xhttp/h2_transport/idle.rs b/crates/dae-resident-transport/src/xhttp/h2_transport/idle.rs
+--- a/crates/dae-resident-transport/src/xhttp/h2_transport/idle.rs
++++ b/crates/dae-resident-transport/src/xhttp/h2_transport/idle.rs
+@@ -11,6 +11,8 @@
+ pub(super) struct ReadActivity {
+     start: Instant,
+     last_nanos: AtomicU64,
++    #[cfg(target_os = "freebsd")]
++    pub(super) socket: Option<Arc<std::os::fd::OwnedFd>>,
+ }
+
+ impl ReadActivity {
+@@ -18,6 +20,8 @@
+         Self {
+             start: Instant::now(),
+             last_nanos: AtomicU64::new(0),
++            #[cfg(target_os = "freebsd")]
++            socket: None,
+         }
+     }
+
+diff --git a/crates/dae-resident-transport/src/xhttp/h2_transport.rs b/crates/dae-resident-transport/src/xhttp/h2_transport.rs
+--- a/crates/dae-resident-transport/src/xhttp/h2_transport.rs
++++ b/crates/dae-resident-transport/src/xhttp/h2_transport.rs
+@@ -8,6 +8,8 @@
+ use idle::{ReadActivity, ReadActivityIo};
+
+ pub struct XhttpH2EndpointSender {
++    #[cfg(target_os = "freebsd")]
++    pub(crate) carrier: crate::freebsd_link::Carrier,
+     pub sender: h2::client::SendRequest<Bytes>,
+     pub connection_task: Option<tokio::task::JoinHandle<()>>,
+     pub xmux_lease: Option<XhttpXmuxClientLease>,
+@@ -30,6 +32,8 @@
+         return Ok(XhttpH2EndpointSender {
+             sender,
+             connection_task: Some(connection_task),
++            #[cfg(target_os = "freebsd")]
++            carrier: Default::default(),
+             xmux_lease: None,
+         });
+     };
+@@ -38,6 +42,8 @@
+     let selected = select_xhttp_h2_xmux_client(key, xmux.clone(), || -> XhttpH2OwnerOpenFuture {
+         let owner_proxy = Arc::clone(binding.shared_plan());
+         let owner_candidates = resolved.candidates().to_vec();
++        #[cfg(target_os = "freebsd")]
++        let validated = crate::freebsd_link::tail::allowed(endpoint);
+         Box::pin(async move {
+             let client = open_async_vless_tls_client_with_flow_at_candidates(
+                 &owner_proxy,
+@@ -46,10 +52,20 @@
+                 mptcp,
+             )
+             .await?;
+-            let (sender, connection_task) = open_xhttp_h2_sender(client, keep_alive).await?;
++            #[cfg(target_os = "freebsd")]
++            let mut carrier = crate::freebsd_link::Carrier::default();
++            let (sender, connection_task) = start_h2_driver(
++                client,
++                keep_alive,
++                #[cfg(target_os = "freebsd")]
++                Some((&mut carrier, validated)),
++            )
++            .await?;
+             Ok(XhttpH2EndpointSender {
+                 sender,
+                 connection_task: Some(connection_task),
++                #[cfg(target_os = "freebsd")]
++                carrier,
+                 xmux_lease: None,
+             })
+         })
+@@ -58,6 +74,8 @@
+     Ok(XhttpH2EndpointSender {
+         sender: selected.sender,
+         connection_task: None,
++        #[cfg(target_os = "freebsd")]
++        carrier: Default::default(),
+         xmux_lease: Some(selected.lease),
+     })
+ }
+@@ -75,6 +93,8 @@
+         return Ok(XhttpH2EndpointSender {
+             sender,
+             connection_task: Some(connection_task),
++            #[cfg(target_os = "freebsd")]
++            carrier: Default::default(),
+             xmux_lease: None,
+         });
+     };
+@@ -83,6 +103,8 @@
+     let selected = select_xhttp_h2_xmux_client(key, xmux.clone(), || -> XhttpH2OwnerOpenFuture {
+         let owner_endpoint = endpoint.clone();
+         let owner_candidates = resolved.candidates().to_vec();
++        #[cfg(target_os = "freebsd")]
++        let validated = crate::freebsd_link::tail::allowed(endpoint);
+         Box::pin(async move {
+             let client = open_async_xhttp_endpoint_tls_client_at_candidates(
+                 &owner_endpoint,
+@@ -91,10 +113,20 @@
+                 mptcp,
+             )
+             .await?;
+-            let (sender, connection_task) = open_xhttp_h2_sender(client, keep_alive).await?;
++            #[cfg(target_os = "freebsd")]
++            let mut carrier = crate::freebsd_link::Carrier::default();
++            let (sender, connection_task) = start_h2_driver(
++                client,
++                keep_alive,
++                #[cfg(target_os = "freebsd")]
++                Some((&mut carrier, validated)),
++            )
++            .await?;
+             Ok(XhttpH2EndpointSender {
+                 sender,
+                 connection_task: Some(connection_task),
++                #[cfg(target_os = "freebsd")]
++                carrier,
+                 xmux_lease: None,
+             })
+         })
+@@ -103,6 +135,8 @@
+     Ok(XhttpH2EndpointSender {
+         sender: selected.sender,
+         connection_task: None,
++        #[cfg(target_os = "freebsd")]
++        carrier: Default::default(),
+         xmux_lease: Some(selected.lease),
+     })
+ }
+@@ -110,13 +144,51 @@
+ async fn open_xhttp_h2_sender(
+     client: AsyncResidentTlsClient,
+     keep_alive: Option<Duration>,
++) -> Result<(h2::client::SendRequest<Bytes>, tokio::task::JoinHandle<()>), String> {
++    start_h2_driver(
++        client,
++        keep_alive,
++        #[cfg(target_os = "freebsd")]
++        None,
++    )
++    .await
++}
++
++async fn start_h2_driver(
++    client: AsyncResidentTlsClient,
++    keep_alive: Option<Duration>,
++    #[cfg(target_os = "freebsd")] observer: Option<(&mut crate::freebsd_link::Carrier, bool)>,
+ ) -> Result<(h2::client::SendRequest<Bytes>, tokio::task::JoinHandle<()>), String> {
+     let mut h2_builder = h2::client::Builder::new();
+     let resources = H2CarrierOwnerResourceProfile::selected();
+     h2_builder
+         .initial_window_size(resources.stream_receive_window_bytes())
+         .initial_connection_window_size(resources.connection_receive_window_bytes());
+-    let activity = Arc::new(ReadActivity::new());
++    #[cfg(target_os = "freebsd")]
++    let validated = observer.as_ref().is_some_and(|(_, ok)| *ok);
++    let activity = ReadActivity::new();
++    #[cfg(target_os = "freebsd")]
++    let (client, activity) = {
++        let mut client = client;
++        let mut activity = activity;
++        if let Some((slot, _)) = observer {
++            if let Some(fd) = client.observation_socket() {
++                let socket = Arc::new(fd);
++                *slot = crate::freebsd_link::Carrier::attach(&socket);
++                // The driver owns the only strong reference. Removing or canceling
++                // it also invalidates the observer without leaking the connection.
++                activity.socket = Some(socket);
++            }
++        }
++        (client, activity)
++    };
++    let activity = Arc::new(activity);
++    #[cfg(target_os = "freebsd")]
++    let client = crate::freebsd_link::tail::Guarded::new(
++        client,
++        activity.socket.clone(),
++        validated && keep_alive.is_some(),
++    );
+     let client = ReadActivityIo::new(client, Arc::clone(&activity));
+     let (sender, connection) =
+         time::timeout(RESIDENT_CONNECT_TIMEOUT, h2_builder.handshake(client))
+diff --git a/crates/dae-resident-transport/src/xhttp/xmux/h2_manager/tests.rs b/crates/dae-resident-transport/src/xhttp/xmux/h2_manager/tests.rs
+--- a/crates/dae-resident-transport/src/xhttp/xmux/h2_manager/tests.rs
++++ b/crates/dae-resident-transport/src/xhttp/xmux/h2_manager/tests.rs
+@@ -152,6 +152,8 @@
+         let _ = connection.await;
+     });
+     Ok(XhttpH2EndpointSender {
++        #[cfg(target_os = "freebsd")]
++        carrier: Default::default(),
+         sender,
+         connection_task: Some(connection_task),
+         xmux_lease: None,
+@@ -403,6 +405,8 @@
+                     let _ = connection.await;
+                 });
+                 Ok(XhttpH2EndpointSender {
++                    #[cfg(target_os = "freebsd")]
++                    carrier: Default::default(),
+                     sender,
+                     connection_task: Some(connection_task),
+                     xmux_lease: None,
+diff --git a/crates/dae-resident-transport/src/xhttp/xmux/h2_manager.rs b/crates/dae-resident-transport/src/xhttp/xmux/h2_manager.rs
+--- a/crates/dae-resident-transport/src/xhttp/xmux/h2_manager.rs
++++ b/crates/dae-resident-transport/src/xhttp/xmux/h2_manager.rs
+@@ -72,6 +72,8 @@
+ }
+
+ struct XhttpXmuxH2ClientEntry {
++    #[cfg(target_os = "freebsd")]
++    carrier: crate::freebsd_link::Carrier,
+     pub sender: h2::client::SendRequest<Bytes>,
+     connection_task: tokio::task::JoinHandle<()>,
+     pub usage: Arc<XhttpXmuxUsage>,
+@@ -152,7 +154,18 @@
+             return self.reserve_new_or_wait(reusable_len, waiter);
+         }
+
+-        let index = candidates[fastrand::usize(..candidates.len())];
++        let start = fastrand::usize(..candidates.len());
++        #[cfg(not(target_os = "freebsd"))]
++        let index = candidates[start];
++        #[cfg(target_os = "freebsd")]
++        let index = crate::freebsd_link::choose(&candidates, start, |i, now| {
++            let client = &mut self.clients[i];
++            crate::freebsd_link::rank(
++                &mut client.carrier,
++                now,
++                client.usage.open_usage.load(Ordering::Acquire),
++            )
++        });
+         let client = &mut self.clients[index];
+         if client.left_usage > 0 {
+             client.left_usage -= 1;
+@@ -229,6 +242,8 @@
+             release_reaper: OnceLock::new(),
+         });
+         self.clients.push(XhttpXmuxH2ClientEntry {
++            #[cfg(target_os = "freebsd")]
++            carrier: sender.carrier,
+             sender: sender.sender.clone(),
+             connection_task: sender
+                 .connection_task

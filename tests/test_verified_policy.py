@@ -233,6 +233,36 @@ class VerifiedOperations(unittest.TestCase):
         self.assertEqual(result["checks"][-1]["status"],"warn")
 
 
+class TunInterfaceLoss(unittest.TestCase):
+    header = "Name Mtu Network Address Ipkts Ierrs Idrop Ibytes Opkts Oerrs Obytes Coll"
+    link = "daed0 1500 <Link#4> daed0 12 0 3 200 23 0 350 0"
+
+    def test_counter_directions_remain_distinct(self):
+        text = (self.header + " Drop\n" + self.link + " 47\n"
+                + "daed0 1500 198.18.0.0 198.18.0.1 12 - - 200 23 - 350 - -\n")
+        self.assertEqual(h._tun_link_counts(text), dict(
+            ipkts=12, ierrs=0, idrop=3, ibytes=200, opkts=23, oerrs=0,
+            obytes=350, odrop=47))
+        self.assertIsNone(h._tun_link_counts(self.header + "\n" + self.link)["odrop"])
+
+    def test_invalid_rows_do_not_report_zero_loss(self):
+        for bad in ["", self.link, self.link + " -1", self.link + " ?", self.link + " 4\n" + self.link + " 1",
+                    self.link.replace("daed0", "other") + " 8", self.link.replace("200", "-") + " 1"]:
+            self.assertEqual(h._tun_link_counts(self.header + " Drop\n" + bad), {})
+
+    def test_diagnosis_warns_on_kernel_to_tun_loss_alone(self):
+        tun = dict(up=True, counters_valid=True, ipkts=10, opkts=12, mtu=1500,
+                   ierrs=0, oerrs=0, idrop=0, odrop=23)
+        with patch.multiple(h, read_pid_and_proc=lambda: dict(pid=111, rss_mb=12),
+                            inspect_tun=lambda: tun, inspect_nics=lambda e: [],
+                            read_watchdog_pid=lambda: 99, dns_probe=lambda: (True, "ok")), \
+                contextlib.redirect_stdout(io.StringIO()) as out:
+            h.diagnose()
+        row = json.loads(out.getvalue())["checks"][1]
+        self.assertEqual(row["status"], "warn")
+        self.assertIn("内核至 DAED 累计丢包 23", row["detail"])
+
+
 class DnsSourceDiagnostics(unittest.TestCase):
     unrelated = ("USER COMMAND PID FD PROTO LOCAL FOREIGN\n"
                  "root daed 8 9 udp4 192.0.2.9:43832 198.51.100.1:53\n"
@@ -285,6 +315,110 @@ class PerformanceSample(unittest.TestCase):
                             tun_pending_capacity=256)
         self.engine = {"active": True, "stats": self.metrics}
         self.ready = {"ready": True, "freebsdTun": self.engine}
+
+    def test_cumulative_batch_stats_must_belong_to_same_worker(self):
+        valid = dict(p99_us=250, max_us=28000, over_5ms=7, over_25ms=1, turns=12000)
+        self.metrics.update(turns=12000, batch=dict(valid, internal="hidden"))
+        self.assertEqual(h.performance_sample(self.ready)["batch"], valid)
+        for invalid in (dict(valid, turns=11999), dict(valid, over_25ms=8),
+                        dict(valid, max_us=24999), dict(valid, p99_us=28001),
+                        dict(valid, over_5ms=False), dict(valid, max_us=2**53)):
+            with self.subTest(invalid=invalid), patch.dict(self.metrics, {"batch": invalid}):
+                self.assertNotIn("batch", h.performance_sample(self.ready))
+
+    def test_upload_queue_summary_is_optional_validated_and_aggregate_only(self):
+        self.metrics.update(turns=200, tcp_accepted=18)
+        safe = dict(samples=100, peak=768, at_128=12, at_512=3, at_960=0,
+                    full_batches=11, bulk_turns=52, upload_peak=14, limited_turns=27, yields=17)
+        self.metrics["ingress"] = dict(safe, address="never expose this")
+        self.assertEqual(h.performance_sample(self.ready)["ingress"], safe)
+        for bad in (None, {}, dict(safe, at_128=2), dict(safe, at_960=1),
+                    dict(safe, samples=201), dict(safe, limited_turns=True),
+                    dict(safe, yields=190), dict(safe, upload_peak=19), dict(safe, peak=-1),
+                    dict(safe, bulk_turns=2**53)):
+            with self.subTest(bad=bad), patch.dict(self.metrics, {"ingress": bad}):
+                report = h.performance_sample(self.ready)
+                self.assertEqual(report["state"], "active")
+                self.assertNotIn("ingress", report)
+        extended = dict(safe, download_peak=5, mixed_turns=100)
+        self.metrics["ingress"] = extended
+        self.assertEqual(h.performance_sample(self.ready)["ingress"], extended)
+        for change in (dict(download_peak=19), dict(mixed_turns=201), dict(bulk_turns=16)):
+            with patch.dict(self.metrics, {"ingress": {**extended, **change}}):
+                self.assertNotIn("ingress", h.performance_sample(self.ready))
+        self.metrics.update(age_ms=5000)
+        self.assertEqual(h.performance_sample(self.ready), {"state": "stale", "age_ms": 5000})
+
+    def test_writer_pool_is_separate_from_retry_fifo(self):
+        self.metrics.update(turns=120, tun_written_packets=350)
+        safe = dict(starts=1, fallback=0, full=6, pending=13, peak=112, capacity=208,
+                    cpu_us=1100, frames=324, groups=52)
+        self.metrics["writer"] = dict(safe, private="hidden")
+        self.assertEqual(h.performance_sample(self.ready)["writer"], safe)
+        timing = dict(safe, queue_max_us=5012, write_max_us=140, slow_groups=3)
+        with patch.dict(self.metrics, {"writer": timing}):
+            self.assertEqual(h.performance_sample(self.ready)["writer"], timing)
+        for bad in (dict(queue_max_us=5000), dict(slow_groups=53), dict(write_max_us=-1),
+                    dict(slow_groups=0), dict(write_max_us=True), dict(queue_max_us=None)):
+            with self.subTest(bad=bad), patch.dict(self.metrics, {"writer": {**timing, **bad}}):
+                self.assertNotIn("writer", h.performance_sample(self.ready))
+        for bad in (dict(starts=0), dict(fallback=2), dict(capacity=257), dict(peak=209),
+                    dict(full=121), dict(cpu_us=2**53), dict(groups=0), dict(pending=122),
+                    dict(frames=370), dict(starts=True), dict(groups=-1)):
+            with self.subTest(bad=bad), patch.dict(self.metrics, {"writer": {**safe, **bad}}):
+                self.assertNotIn("writer", h.performance_sample(self.ready))
+        cold = dict(starts=0, fallback=1, full=0, pending=0, peak=0, capacity=208,
+                    cpu_us=0, frames=0, groups=0)
+        with patch.dict(self.metrics, {"writer": cold}):
+            self.assertEqual(h.performance_sample(self.ready)["writer"], cold)
+
+    def test_optional_schedule_counts_are_bounded_and_anonymous(self):
+        self.metrics.update(tcp_peak=4, turns_window=10)
+        self.assertNotIn("schedule", h.performance_sample(self.ready))
+        safe = dict(shards=64, peak=2, checked=10, skipped=20)
+        self.metrics["schedule"] = dict(safe, private="must not escape")
+        self.assertEqual(h.performance_sample(self.ready)["schedule"], safe)
+        for invalid in (None, {}, dict(safe, peak=5), dict(safe, checked=True),
+                        dict(safe, shards=0), dict(safe, skipped=31), dict(safe, skipped=-1)):
+            with self.subTest(invalid=invalid), patch.dict(self.metrics, {"schedule": invalid}):
+                report = h.performance_sample(self.ready)
+                self.assertEqual(report["state"], "active")
+                self.assertNotIn("schedule", report)
+
+    def test_tail_assist_counts_and_circuit_breaker_are_bounded(self):
+        valid = dict(state="armed", sent=6, acked=5, early_retransmissions=3, limited=1, frame_bytes=3072, matched=4)
+        for state in ("off", "armed", "stopped"):
+            self.metrics["h2_tail"] = dict(valid, state=state, extra="excluded")
+            self.assertEqual(h.performance_sample(self.ready)["h2_tail"], dict(valid, state=state))
+        for invalid in (None, {}, dict(valid, state="internal"), dict(valid, sent=4),
+                        dict(valid, early_retransmissions=6), dict(valid, limited=True),
+                        dict(valid, matched=None), dict(valid, matched=-1),
+                        dict(valid, frame_bytes=0), dict(valid, sent=2**53)):
+            with self.subTest(invalid=invalid), patch.dict(self.metrics, {"h2_tail": invalid}):
+                report = h.performance_sample(self.ready)
+                self.assertEqual(report["state"], "active")
+                self.assertNotIn("h2_tail", report)
+
+    def test_carrier_and_parallel_upload_blocks_are_independent_and_redacted(self):
+        carrier = dict(attached=2, choices=6, changed=4, unavailable=2, observed_retransmissions=5)
+        burst = dict(probes=8, hits=7)
+        self.metrics.update(carrier=dict(carrier, unknown="excluded"), parallel_upload=burst)
+        report = h.performance_sample(self.ready)
+        self.assertEqual(report["carrier"], carrier)
+        self.assertEqual(report["parallel_upload"], burst)
+        for key, bad, other in (
+            ("carrier", dict(carrier, changed=5), "parallel_upload"),
+            ("carrier", dict(carrier, attached=True), "parallel_upload"),
+            ("carrier", dict(carrier, choices=2**53), "parallel_upload"),
+            ("parallel_upload", dict(burst, hits=9), "carrier"),
+            ("parallel_upload", dict(burst, probes=False), "carrier"),
+            ("parallel_upload", dict(burst, probes=-1), "carrier"),
+        ):
+            with self.subTest(invalid=bad), patch.dict(self.metrics, {key: bad}):
+                report = h.performance_sample(self.ready)
+                self.assertEqual(report["state"], "active")
+                self.assertNotIn(key, report)
+                self.assertIn(other, report)
 
     def test_excludes_recovered_backpressure_and_unknown_keys(self):
         self.metrics.update(tun_backpressure=100, tun_retries_ok=230,

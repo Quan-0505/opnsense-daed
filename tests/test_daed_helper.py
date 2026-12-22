@@ -86,6 +86,19 @@ class TestPfAnchorRules(unittest.TestCase):
         self.assertIn("block return-rst in quick on mce0 inet6 proto tcp from any to ! <daed_direct>", joined)
         self.assertIn("block return-icmp6 in quick on mce0 inet6 proto udp from any to ! <daed_direct>", joined)
 
+    def test_pf_direct_sync_contract_preserves_native_addresses(self):
+        root = Path(__file__).resolve().parent.parent
+        pf_rs = (root / "freebsd-tun" / "pf_direct.rs").read_text(encoding="utf-8")
+        self.assertIn("DEFAULT_PF_LOCK_FILE", pf_rs)
+        self.assertIn("acquire_policy_lock", pf_rs)
+        self.assertIn("parse_ifconfig_native_addrs", pf_rs)
+        self.assertIn("DAED_EXTRA_DIRECT_CIDRS", pf_rs)
+        self.assertIn("file-only", pf_rs)
+        self.assertNotIn('.args(["-t", &table_name, "-T", "replace"', pf_rs)
+        for rel in ("os-daed/usr/local/etc/rc.d/daed", "os-daed/usr/local/libexec/daed/daed-watchdog.sh"):
+            text = (root / rel).read_text(encoding="utf-8")
+            self.assertIn("DAED_EXTRA_DIRECT_CIDRS", text, rel)
+
 
 class TestDbBackupAndState(unittest.TestCase):
     def test_online_backup_creates_valid_sqlite_and_prunes_old(self):

@@ -1,5 +1,20 @@
 {# OPNsense 的横向标签连接 DAED 原生路由。内容、编辑器、主题和弹窗由原应用管理。 #}
 <style>
+    .page-content-head h1 > #daed-product-version {
+        display: inline-block;
+        margin-inline: .7em .25em;
+        padding: .15em .5em;
+        vertical-align: .35em;
+        background: color-mix(in srgb, currentColor 7%, transparent);
+        color: inherit;
+        opacity: .78;
+        font-size: clamp(12px, .52em, 14px);
+        font-weight: 500;
+        line-height: 1.25;
+        font-variant-numeric: tabular-nums;
+        white-space: nowrap;
+        border-radius: .4em;
+    }
     #daed-root {
         --daed-border: color-mix(in srgb, currentColor 18%, transparent);
         --daed-surface: color-mix(in srgb, currentColor 4%, transparent);
@@ -820,11 +835,11 @@
                             <div class="dp-axis"><span id="dp-scale">最近 60 秒</span><span id="dp-at"></span></div>
                         </div>
                         <div class="dp-load">
-                            <div class="dp-pair"><span>线程 CPU</span><b id="dp-cpu">—</b></div>
+                            <div class="dp-pair"><span>主循环 CPU</span><b id="dp-cpu">—</b></div>
                             <div class="dp-track"><div id="dp-bar"></div></div>
                             <div class="dp-pair"><span>处理耗时 P95</span><b id="dp-p95">—</b></div>
                             <div class="dp-pair"><span>单轮最长</span><b id="dp-max">—</b></div>
-                            <small>CPU 按单核计算。耗时不含等待事件的时间。</small>
+                            <small>主循环按单核计算，耗时不含等待事件的时间。</small>
                         </div>
                     </div>
                     <div class="dp-grid">
@@ -2678,14 +2693,78 @@
         ds('dp-drops').classList.toggle('dp-warn',p.udp_dropped>0);
         var list=ds('dp-list');
         list.textContent='';
-        function pair(label,n) {
+        function pair(label,n,warn) {
             var el=document.createElement('div'), item=document.createElement('b');
             el.className='dp-pair'; el.textContent=label;
+            if (warn) item.className='dp-warn';
             item.textContent=n; el.appendChild(item); list.appendChild(el);
         }
         function usage(peak,cap) { return count(peak)+' / '+count(cap); }
         pair('采样窗口',count(p.interval_ms)+' ms');
         pair('窗口内处理轮数',count(p.turns_window));
+        var link=d.tun && d.tun.counters_valid ? d.tun : {};
+        function interfaceDrops(label,value) {
+            var valid=Number.isSafeInteger(value) && value>=0;
+            pair(label,valid?count(value):'未知',valid && value>0);
+        }
+        interfaceDrops('内核至 DAED 累计丢包',link.odrop);
+        interfaceDrops('DAED 至内核累计丢包',link.idrop);
+        if (p.schedule) {
+            pair('TCP 分组数 / 单组连接峰值',usage(p.schedule.shards,p.schedule.peak));
+            pair('窗口内桥接检查 / 跳过',usage(p.schedule.checked,p.schedule.skipped));
+        }
+        if (p.batch) {
+            pair('启动后单轮处理 P99','≤ '+dur(p.batch.p99_us));
+            pair('启动后最长处理耗时',dur(p.batch.max_us));
+            pair('超过 5 / 25 ms 的轮数',usage(p.batch.over_5ms,p.batch.over_25ms));
+            if (Number.isSafeInteger(p.batch.wait_excess_us)) {
+                pair('事件等待最长超时',dur(p.batch.wait_excess_us));
+            }
+        }
+        if (p.ingress) {
+            var iq=p.ingress;
+            pair('TUN 待读包数采样峰值',iq.samples?count(iq.peak):'未采样');
+            pair('达到 128 包 / 采样次数',usage(iq.at_128,iq.samples));
+            pair('达到 512 / 960 包次数',usage(iq.at_512,iq.at_960));
+            pair('扩大收包批次的轮数',count(iq.bulk_turns));
+            pair('读满批次 / 提前让出',usage(iq.full_batches,iq.yields));
+            pair('近期活跃上传数峰值',count(iq.upload_peak));
+            pair('启用窗口限额的轮数',count(iq.limited_turns));
+            if (Number.isFinite(iq.download_peak)) {
+                pair('近期活跃下载数峰值',count(iq.download_peak));
+                pair('上下行同时活跃轮数',count(iq.mixed_turns));
+            }
+        } else if (p.parallel_upload) {
+            pair('多路上传读到数据 / 尝试',usage(p.parallel_upload.hits,p.parallel_upload.probes));
+        }
+        if (p.writer) {
+            var tx=p.writer;
+            pair('回包线程',tx.fallback?'已回退到主循环':(tx.starts?'已就绪':'按需启动'),tx.fallback>0);
+            pair('回包线程已发送包数 / 批次',usage(tx.frames,tx.groups));
+            pair('未回报包数 / 峰值',usage(tx.pending,tx.peak));
+            pair('回包队列容量',count(tx.capacity)+' 包');
+            pair('回包队列满时等待次数',count(tx.full));
+            pair('回包线程累计 CPU 时间',tx.cpu_us>=1000000?(tx.cpu_us/1000000).toFixed(2)+' s':dur(tx.cpu_us));
+            if (Number.isSafeInteger(tx.slow_groups)) {
+                pair('回包最长排队时间',dur(tx.queue_max_us));
+                pair('单批回写最长耗时',dur(tx.write_max_us));
+                pair('排队或回写超过 5 ms 的批次',count(tx.slow_groups));
+            }
+        }
+        if (p.carrier) {
+            pair('已监测的 XHTTP/2 连接',count(p.carrier.attached));
+            pair('优选其他连接 / 总选择',usage(p.carrier.changed,p.carrier.choices));
+            pair('无法采样，沿用原选择',count(p.carrier.unavailable));
+            pair('选取连接时观察到的重传',count(p.carrier.observed_retransmissions));
+        }
+        if (p.h2_tail) {
+            var tail=p.h2_tail;
+            pair('HTTP/2 尾包辅助',tail.state==='armed'?'已启用':tail.state==='stopped'?'异常自动停用':'未启用');
+            pair('符合辅助条件的连接',count(tail.matched));
+            pair('辅助帧已确认 / 已发送',usage(tail.acked,tail.sent));
+            pair('超时前观察到重传',count(tail.early_retransmissions));
+            pair('因限频跳过',count(tail.limited));
+        }
         pair('UDP 收队列峰值 / 容量',usage(p.udp_in_peak,p.udp_in_capacity));
         pair('UDP 发队列峰值 / 容量',usage(p.udp_out_peak,p.udp_out_capacity));
         pair('UDP 收满 / 发满',usage(p.udp_in_full,p.udp_out_full));
@@ -2711,12 +2790,34 @@
         pair('等待 / 唤醒错误',usage(p.poll_errors,p.signal_errors));
     }
 
+    // Use the installed binary's product field, not the upstream revision or the Web build.
+    function renderProductVersion(raw) {
+        var heading = document.querySelector('.page-content-head h1');
+        if (!heading) return;
+        var badge = heading.querySelector('#daed-product-version');
+        var match = typeof raw === 'string' &&
+            /^daed\s+rust-native\s+product\s+(\d{1,4}\.\d{1,4}\.\d{1,4}(?:-[a-z0-9][a-z0-9.-]{0,15})?)(?:\s|$)/i.exec(raw.trim());
+        if (!match) {
+            if (badge) badge.remove();
+            return;
+        }
+        var version = 'v' + match[1];
+        if (!badge) {
+            badge = document.createElement('span');
+            badge.id = 'daed-product-version';
+            badge.title = 'Rust DAED 已安装版本';
+            heading.insertBefore(badge, heading.querySelector(':scope > .menu-favorite-star'));
+        }
+        if (badge.textContent !== version) badge.textContent = version;
+    }
+
     var polling = false;
     function refreshTelemetry() {
         if(polling || document.hidden)return;
         polling=true;
         function render(d) {
             d=d||{};lastTelemetry=d;
+            renderProductVersion(d.version);
             var tag=ds('ds-live'), pf=d.pf||{}, ok=d.status==='running'||d.status==='observe';
             var labels={running:'运行中',observe:'仅观察',standby:'已暂停',starting:'启动中',stopping:'停止中',
                 stopped:'已停止',degraded:'接管异常',unknown:'状态未知'};
@@ -2892,6 +2993,17 @@
     document.getElementById('btn-run-diag').addEventListener('click', runDiagnostics);
 
     if (mountConsole()) return;
+    // OPNsense default.volt scrolls $('html,aside') on ready to center active sidebar items,
+    // which pushes .page-content-head ("服务: Rust DAED v3.10.0") under the fixed navbar.
+    // Reset only the document scroll to top once after ready without touching <aside>.
+    if (!window.location.hash && window.jQuery) {
+        window.jQuery(function() {
+            if (document.documentElement.scrollTop > 0) document.documentElement.scrollTop = 0;
+            requestAnimationFrame(function() {
+                if (document.documentElement.scrollTop > 0) document.documentElement.scrollTop = 0;
+            });
+        });
+    }
     document.addEventListener("visibilitychange",refreshTelemetry);
     loadSettings();
     refreshTelemetry();
