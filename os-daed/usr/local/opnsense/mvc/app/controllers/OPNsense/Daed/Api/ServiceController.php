@@ -393,4 +393,42 @@ class ServiceController extends ApiMutableServiceControllerBase
         $decoded = json_decode($raw, true);
         return is_array($decoded) ? $decoded : ['status' => 'failed', 'error' => 'trace failed'];
     }
+
+    public function ruleLintAction()
+    {
+        $backend = new Backend();
+        $raw = trim((string)$backend->configdRun('daed rule-lint'));
+        $decoded = json_decode($raw, true);
+        return is_array($decoded) ? $decoded : ['status' => 'failed', 'rules' => ['findings' => []], 'doh_dot' => ['clients' => []]];
+    }
+
+    public function sessionTokenAction()
+    {
+        $dbPath = '/usr/local/etc/daed/daed.db';
+        if (!is_readable($dbPath)) {
+            return ['status' => 'failed', 'error' => 'daed.db unreadable'];
+        }
+        try {
+            $db = new \SQLite3($dbPath, SQLITE3_OPEN_READONLY);
+            $row = $db->querySingle('SELECT username, jwt_secret FROM users ORDER BY id ASC LIMIT 1', true);
+            $db->close();
+        } catch (\Throwable $e) {
+            return ['status' => 'failed', 'error' => 'sqlite error'];
+        }
+        if (!is_array($row) || empty($row['username']) || empty($row['jwt_secret'])) {
+            return ['status' => 'failed', 'error' => 'no user found'];
+        }
+        $b64u = static function (string $data): string {
+            return rtrim(strtr(base64_encode($data), '+/', '-_'), '=');
+        };
+        $now = time();
+        $hdr = $b64u(json_encode(['alg' => 'HS256', 'typ' => 'JWT'], JSON_UNESCAPED_SLASHES));
+        $pld = $b64u(json_encode([
+            'sub' => (string)$row['username'],
+            'iat' => $now,
+            'exp' => $now + 86400,
+        ], JSON_UNESCAPED_SLASHES));
+        $sig = $b64u(hash_hmac('sha256', $hdr . '.' . $pld, (string)$row['jwt_secret'], true));
+        return ['status' => 'ok', 'token' => $hdr . '.' . $pld . '.' . $sig];
+    }
 }

@@ -6,8 +6,11 @@
 
 ---
 
-## Highlights (`v3.13.0`)
+## Highlights (`v3.14.0`)
 
+- **Static Rule Conflict Linter (`daed_lint.py`)**: Automatically catches DNS/routing asymmetry (preventing PF `<daed_route4>` hijacking), rules shadowed by an earlier `geosite:cn` match, and overseas App Store subscription/billing split-brain.
+- **Route Tracer 2.0 & LAN DoH/DoT Bypass Detection**: Distinguishes router-host DNS cache from managed-client overseas DNS resolution to eliminate false-positive PF bypass verdicts, and flags LAN devices bypassing transparent DNS via external DoH/DoT (`853/443`) across **13 diagnostic checks**.
+- **Seamless OPNsense SSO & No-Cache API**: Automatically mints a short-lived same-origin session token for the embedded console and disables proxy caching on `/daed-ui/api`.
 - **Native OPNsense 26.7 Dashboard Widget & Health API**: Add the native **Rust DAED** widget right on the OPNsense lobby dashboard (`/api/daed/service/health`, zero heavy scans) with `syslog` alerting from the fail-open watchdog.
 - **Surgical Stale WAN PF State Sweep**: Automatically cleans leaked un-NATted outbound RFC1918 WAN states (`pfctl -k id`) and retired PPPoE WAN IP states on `bootup`/`newwanip` without ever flushing global PF states, backed by the 11th diagnostic check (**WAN State Hygiene**).
 - **4-Layer End-to-End Route Tracer**: Enter any domain or IPv4 in **Diagnostics** for a read-only trace across **Client Scope → DNS Policy & A Record → PF Kernel Bypass → DAED Routing Rule**.
@@ -103,6 +106,7 @@ python3 scripts/build-opnsense-pkg.py --skip-binary --skip-web --out os-daed-dry
 
 ## Documentation Index
 
+- [3.14.0 Static Rule Conflict Linter, Route Tracer 2.0 & DoH/DoT Detector (ZH)](docs/release-3.14.0.md)
 - [3.13.0 Native Dashboard Widget, Stale WAN State Sweep & Route Tracer (ZH)](docs/release-3.13.0.md)
 - [3.12.0 No-SSH Upgrade Loop, LAN Host Picker & Verification Report (ZH)](docs/release-3.12.0.md)
 - [All-in-One Migration, Safe Hot-Upgrade & Static pkg Repo Guide (ZH)](docs/all-in-one-and-upgrade-3.11.0.md)

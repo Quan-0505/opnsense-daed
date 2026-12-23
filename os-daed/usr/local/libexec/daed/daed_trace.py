@@ -16,6 +16,7 @@ from pathlib import Path
 
 import daed_chinaroute as china
 import daed_crosslayer as cross
+import daed_lint as lint_mod
 import daed_policy as policy
 import daed_rule_audit as rules
 from daed_geo_match import Incomplete, Sites, geo_ranges, suffixes
@@ -290,19 +291,22 @@ def trace_target(
         "resolved_ips": [],
         "dns_hijack": env.get("DAED_DNS_HIJACK", "1") == "1",
         "upstream": "",
+        "upstream_kind": "other",
+        "host_dns_mismatch": False,
         "rule_line": 0,
         "rule_summary": "",
         "error": "",
     }
     route_decisions = []
     dns_requests = []
+    dns_servers = {}
     needed_geosites = set()
     needed_geoips = set()
     needed_regexes = set()
 
     if dns_text:
         try:
-            _, dns_requests, _ = cross.parse_dns(dns_text)
+            dns_servers, dns_requests, _ = cross.parse_dns(dns_text)
             for dec in dns_requests:
                 for term in dec.terms:
                     for k, v in term.values:
@@ -371,6 +375,7 @@ def trace_target(
             )
             if dns_hit:
                 dns_step["upstream"] = dns_hit.target
+                dns_step["upstream_kind"] = lint_mod.classify_dns_upstream(dns_hit.target, dns_servers)
                 dns_step["rule_line"] = dns_hit.line
                 dns_step["rule_summary"] = _format_rule_summary(dns_hit)
         resolver = resolve_fn or _default_resolve_ipv4
@@ -388,10 +393,26 @@ def trace_target(
             bypassed = bool(pf_test_fn(pf_table, ip))
         pf_results.append({"ip": ip, "pf_bypass": bypassed})
 
+    raw_any_bypassed = any(r["pf_bypass"] for r in pf_results)
+    raw_all_bypassed = bool(pf_results) and all(r["pf_bypass"] for r in pf_results)
+
+    # When transparent DNS hijack is enabled and DAED DNS routes this domain to an
+    # overseas upstream (e.g. googledns), the router's own local resolver may still
+    # return a domestic CDN IP that appears in <daed_route4>. Managed LAN clients
+    # will instead receive the overseas IP from DAED DNS and enter TUN normally.
+    host_dns_mismatch = bool(
+        kind == "domain"
+        and dns_step["dns_hijack"]
+        and dns_step["upstream_kind"] == "overseas"
+        and raw_any_bypassed
+    )
+    dns_step["host_dns_mismatch"] = host_dns_mismatch
+
     pf_step = {
         "table": pf_table,
-        "any_bypassed": any(r["pf_bypass"] for r in pf_results),
-        "all_bypassed": bool(pf_results) and all(r["pf_bypass"] for r in pf_results),
+        "any_bypassed": False if host_dns_mismatch else raw_any_bypassed,
+        "all_bypassed": False if host_dns_mismatch else raw_all_bypassed,
+        "host_dns_bypassed": raw_any_bypassed,
         "ips": pf_results,
     }
 

@@ -732,6 +732,20 @@
     #dt-panel .dt-step strong { font-size:12px; color:var(--ds-ink); }
     #dt-panel .dt-step .dt-val { font-size:13px; font-weight:600; color:var(--ds-active); word-break:break-word; }
     #dt-panel .dt-step .dt-sub { font-size:12px; color:var(--ds-muted); word-break:break-word; }
+    #dl-panel .dl-list {
+        display:flex; flex-direction:column; gap:8px; margin-top:10px;
+    }
+    #dl-panel .dl-item {
+        padding:9px 12px; border-radius:8px; border:1px solid var(--ds-rule); background:var(--ds-back);
+        font-size:12.5px; line-height:1.5; word-break:break-word;
+    }
+    #dl-panel .dl-item.dl-warn { border-left:3px solid #d97706; background:var(--ds-info); }
+    #dl-panel .dl-item.dl-info { border-left:3px solid var(--ds-active); }
+    #dl-panel .dl-item.dl-ok { border-left:3px solid var(--ds-good); background:var(--ds-light); color:var(--ds-good); }
+    #dl-panel .dl-item strong { display:block; color:var(--ds-ink); margin-bottom:2px; }
+    #dl-panel .dl-item.dl-ok strong { color:var(--ds-good); }
+    #dl-panel .dl-item span { color:var(--ds-muted); }
+    #dl-panel .dl-item.dl-ok span { color:var(--ds-good); opacity:.9; }
     @container native-pane (max-width:900px) {
         #dt-panel .dt-grid { grid-template-columns:repeat(2,minmax(0,1fr)); }
     }
@@ -1159,9 +1173,24 @@
                 <div class="dt-verdict" id="dt-verdict" hidden></div>
                 <div class="dt-grid" id="dt-grid" hidden></div>
             </section>
+            <section class="daed-report" id="dl-panel" aria-labelledby="dl-title">
+                <div class="du-head">
+                    <div>
+                        <h3 id="dl-title">规则隐蔽冲突与 DoH/DoT 干扰自检</h3>
+                        <p id="dl-note">只读扫描 DNS/路由不对称（防 &lt;daed_route4&gt; 截胡）、被前置 geosite:cn 遮蔽的死规则、外区 App Store 跨区撕裂，以及局域网私连 DoH/DoT 终端。</p>
+                    </div>
+                    <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;">
+                        <span class="du-badge" id="dl-badge">待检测</span>
+                        <button type="button" class="btn btn-default btn-xs" id="dl-run"><i class="fa fa-search-plus"></i> <span id="lbl-dl-run">重新扫描</span></button>
+                    </div>
+                </div>
+                <div class="dl-list" id="dl-list">
+                    <div class="dl-item"><span id="dl-placeholder">正在加载规则一致性与加密 DNS 巡检…</span></div>
+                </div>
+            </section>
             <section class="daed-report" aria-labelledby="diag-heading">
                 <div style="display:flex;align-items:center;justify-content:space-between;margin-bottom:.75em;flex-wrap:wrap;gap:8px;">
-                    <h3 id="diag-heading">服务与网络<span> · 11 项体检</span></h3>
+                    <h3 id="diag-heading">服务与网络<span> · 13 项体检</span></h3>
                     <div style="display:flex;flex-wrap:wrap;gap:6px;align-items:center;">
                         <button type="button" class="btn btn-default btn-xs" id="btn-sweep-states"><i class="fa fa-broom fa-eraser"></i> <span id="lbl-sweep-states">清扫 WAN 旧状态</span></button>
                         <button type="button" class="btn btn-primary btn-xs" id="btn-run-diag"><i class="fa fa-refresh"></i> 重新体检</button>
@@ -1281,13 +1310,30 @@
         // A saved pop-out link must work before this browser has visited the console.
         // Never accept a host, API path or redirect destination from the query string.
         var params = new URLSearchParams(window.location.search);
-        if (params.get('daed_standalone') === '1') {
-            var key = params.get('panel');
-            var section = appKeys.includes(key) && key !== 'overview' ? '#/?panel=' + key : '';
-            window.location.replace('/daed-ui/' + section);
-            return true;
+        var isStandalone = params.get('daed_standalone') === '1';
+        var finishMount = function () {
+            if (isStandalone) {
+                var key = params.get('panel');
+                var section = appKeys.includes(key) && key !== 'overview' ? '#/?panel=' + key : '';
+                window.location.replace('/daed-ui/' + section);
+                return;
+            }
+            consoleFrame.src = '/daed-ui/#/';
+        };
+        if (typeof window.fetch === 'function') {
+            window.fetch('/api/daed/service/sessionToken', { credentials: 'same-origin' })
+                .then(function (r) { return r && r.ok ? r.json() : null; })
+                .then(function (d) {
+                    if (d && d.status === 'ok' && d.token) {
+                        try { window.localStorage.setItem('token', d.token); } catch (e) {}
+                    }
+                })
+                .catch(function () {})
+                .finally(finishMount);
+        } else {
+            finishMount();
         }
-        consoleFrame.src = '/daed-ui/#/';
+        if (isStandalone) return true;
     }
 
     // Use the workspace width supplied by OPNsense. Measure natural content,
@@ -3142,11 +3188,14 @@
         '看门狗':'Watchdog',
         '本机 Unbound 协同':'Local Unbound Coordination',
         'WAN 状态健康':'WAN State Hygiene',
+        '规则一致性自检':'Rule Consistency Audit',
+        '终端加密 DNS 干扰':'Client DoH/DoT Bypass Check',
         '数据库热备':'Database Hot Backup'
     };
 
     function runDiagnostics() {
         loadUpgradeStatus();
+        loadRuleLint();
         var tbody = document.getElementById('diag-tbody');
         tbody.innerHTML = '<tr><td colspan="3" class="text-muted"><i class="fa fa-spinner fa-spin"></i> ' +
             esc(T('正在核对服务、PF、DNS 与备份…','Checking daemon, PF, DNS, Unbound coordination and backups…')) + '</td></tr>';
@@ -3854,9 +3903,14 @@
                 : ('综合结论：命中 PF 内核旁路表 <' + (res.pf && res.pf.table || 'daed_direct') + '>，数据包在内核层直接直连，不进入 TUN。');
         } else if (v === 'daed_rule') {
             box.className = 'dt-verdict dt-ok';
+            var mismatchNote = (res.dns && res.dns.host_dns_mismatch)
+                ? (hostEn
+                    ? ' (Note: router local resolver returned a CN IP, but managed clients under DNS hijack resolve overseas via ' + (res.dns.upstream || 'overseas DNS') + ' and bypass <daed_route4>)'
+                    : '（注：宿主机本地缓存返回大陆 IP，但受管设备在透明 DNS 劫持下将经 ' + (res.dns.upstream || '海外上游') + ' 解析海外 IP，自动绕开 <daed_route4> 进入 TUN）')
+                : '';
             box.textContent = hostEn
-                ? ('Verdict: Enters TUN → matched DAED routing rule (line ' + (res.route && res.route.rule_line || 0) + ') → outbound "' + vt + '".')
-                : ('综合结论：进入 DAED TUN → 命中路由规则（第 ' + (res.route && res.route.rule_line || 0) + ' 行）→ 最终出口「' + vt + '」。');
+                ? ('Verdict: Enters TUN → matched DAED routing rule (line ' + (res.route && res.route.rule_line || 0) + ') → outbound "' + vt + '".' + mismatchNote)
+                : ('综合结论：进入 DAED TUN → 命中路由规则（第 ' + (res.route && res.route.rule_line || 0) + ' 行）→ 最终出口「' + vt + '」。' + mismatchNote);
         } else {
             box.className = 'dt-verdict dt-warn';
             box.textContent = T('综合结论：未能完全判定最终出口，请检查 DAED 路由配置。', 'Verdict: Unable to determine final outbound; inspect DAED routing rules.');
@@ -3866,11 +3920,14 @@
         var scVal = sc.intercepted ? T('已纳入接管', 'Intercepted') : T('未接管 / 排除', 'Bypassed / Excluded');
         var scSub = (sc.client_ip ? (sc.client_ip + ' · ') : T('模拟受管设备 · ', 'Simulated host · ')) + (sc.mode || '-') + ' (' + (sc.reason || '-') + ')';
         var ips = Array.isArray(dn.resolved_ips) ? dn.resolved_ips : [];
-        var dnVal = dn.upstream ? (T('上游: ', 'Upstream: ') + dn.upstream) : (ips.length ? ips[0] : T('未解析到 A 记录', 'No IPv4 answer'));
-        var dnSub = (ips.length ? ('IPv4: ' + ips.slice(0, 3).join(', ')) : T('无 A 记录', 'No A record')) +
+        var upKindTag = dn.upstream_kind === 'overseas' ? T(' (海外)', ' (overseas)') : (dn.upstream_kind === 'cn' ? T(' (国内)', ' (CN)') : '');
+        var dnVal = dn.upstream ? (T('上游: ', 'Upstream: ') + dn.upstream + upKindTag) : (ips.length ? ips[0] : T('未解析到 A 记录', 'No IPv4 answer'));
+        var dnSub = (ips.length ? (T('宿主机解析: ', 'Host IPv4: ') + ips.slice(0, 3).join(', ')) : T('无 A 记录', 'No A record')) +
             (dn.rule_summary ? (' · ' + dn.rule_summary) : '');
-        var pfVal = pf.all_bypassed ? T('内核直连旁路', 'Kernel Direct Bypass')
-            : (pf.any_bypassed ? T('部分 IP 命中旁路', 'Partial PF Bypass') : T('未命中旁路 → 进 TUN', 'Not Bypassed → TUN'));
+        var pfVal = dn.host_dns_mismatch
+            ? T('受管设备经海外 DNS 绕开旁路 → 进 TUN', 'Overseas DNS avoids PF bypass → TUN')
+            : (pf.all_bypassed ? T('内核直连旁路', 'Kernel Direct Bypass')
+                : (pf.any_bypassed ? T('部分 IP 命中旁路', 'Partial PF Bypass') : T('未命中旁路 → 进 TUN', 'Not Bypassed → TUN')));
         var pfSub = '<' + (pf.table || 'daed_direct') + '> · ' +
             (Array.isArray(pf.ips) && pf.ips.length ? pf.ips.slice(0, 3).map(function(x) { return x.ip + (x.pf_bypass ? ' ✓' : ' ×'); }).join(', ') : '-');
         var rtVal = rt.matched ? (T('出口: ', 'Outbound: ') + rt.outbound) : T('未匹配', 'Unmatched');
@@ -3948,7 +4005,76 @@
         });
     }
 
+    var lastLintRes = null;
+    function renderRuleLint(res) {
+        var badge = ds('dl-badge'), list = ds('dl-list');
+        if (!badge || !list) return;
+        if (!res || res.status !== 'ok') {
+            badge.className = 'du-badge du-warn';
+            badge.textContent = T('读取失败', 'Unavailable');
+            list.innerHTML = '<div class="dl-item"><span>' + esc((res && res.error) || T('未能读取规则自检结果。', 'Unable to read rule audit result.')) + '</span></div>';
+            return;
+        }
+        lastLintRes = res;
+        var rulesObj = res.rules || {};
+        var findings = Array.isArray(rulesObj.findings) ? rulesObj.findings : [];
+        var dohObj = res.doh_dot || {};
+        var dohClients = Array.isArray(dohObj.clients) ? dohObj.clients : [];
+        var warnCount = findings.filter(function(f) { return f.severity === 'warn'; }).length + dohClients.length;
+        if (warnCount === 0) {
+            badge.className = 'du-badge du-good';
+            badge.textContent = T('零冲突 · 健康', '0 Conflicts · Healthy');
+        } else {
+            badge.className = 'du-badge du-warn';
+            badge.textContent = hostEn ? (warnCount + ' Warning(s)') : (warnCount + ' 项待关注');
+        }
+        var html = [];
+        if (findings.length === 0) {
+            var st = rulesObj.stats || {};
+            html.push('<div class="dl-item dl-ok"><strong>' + esc(T('DNS 与路由规则一致性通过', 'DNS & Routing Rules Consistent')) + '</strong><span>' +
+                esc(hostEn
+                    ? ('Checked ' + (st.dns_rules || 0) + ' DNS / ' + (st.route_rules || 0) + ' routing rules: no asymmetry, geosite:cn shadowing, or Apple subscription split detected.')
+                    : ('已扫描 ' + (st.dns_rules || 0) + ' 条 DNS 与 ' + (st.route_rules || 0) + ' 条路由规则：未发现 DNS/路由不对称、geosite:cn 遮蔽或外区苹果订阅跨区撕裂。')) +
+                '</span></div>');
+        } else {
+            findings.forEach(function(f) {
+                var cls = f.severity === 'warn' ? 'dl-warn' : 'dl-info';
+                html.push('<div class="dl-item ' + cls + '"><strong>' + esc(f.summary || f.code) + '</strong><span>' + esc(f.detail || '') + '</span></div>');
+            });
+        }
+        if (dohClients.length === 0) {
+            html.push('<div class="dl-item dl-ok"><strong>' + esc(T('局域网透明 DNS 干净无绕过', 'No LAN DoH/DoT Bypass Detected')) + '</strong><span>' +
+                esc(T('近 1 小时未检测到终端私连外部加密 DNS（853 / DoH），路由器分流 DNS 生效完整。', 'No LAN devices bypassed transparent DNS via external DoH/DoT in the last hour.')) +
+                '</span></div>');
+        } else {
+            dohClients.forEach(function(c) {
+                var eps = Array.isArray(c.endpoints) ? c.endpoints.join(', ') : '';
+                html.push('<div class="dl-item dl-warn"><strong>' +
+                    esc(hostEn ? ('LAN Device Using External DoH/DoT: ' + c.ip) : ('终端直连外部加密 DNS：' + c.ip)) +
+                    '</strong><span>' +
+                    esc(hostEn
+                        ? ('Observed ' + c.hits + ' connections to ' + eps + ' (last ' + (c.last_seen || '-') + '). May bypass router split DNS and cause CDN/direct mismatch.')
+                        : ('近 1 小时命中 ' + c.hits + ' 次：' + eps + '（最近 ' + (c.last_seen || '-') + '）。私开加密 DNS 会绕过路由器分流解析，建议关闭手机/浏览器端 DoH/DoT 描述文件。')) +
+                    '</span></div>');
+            });
+        }
+        list.innerHTML = html.join('');
+    }
+
+    function loadRuleLint() {
+        var btn = ds('dl-run');
+        if (btn) btn.disabled = true;
+        apiGet('/api/daed/service/ruleLint').done(function(res) {
+            renderRuleLint(res);
+        }).fail(function() {
+            renderRuleLint({status: 'failed'});
+        }).always(function() {
+            if (btn) btn.disabled = false;
+        });
+    }
+
     document.getElementById('btn-run-diag').addEventListener('click', runDiagnostics);
+    ds('dl-run').addEventListener('click', loadRuleLint);
     ds('btn-sweep-states').addEventListener('click', handleSweepStates);
     ds('dt-run').addEventListener('click', handleRouteTrace);
     ds('dt-target').addEventListener('keydown', function(e) { if (e.key === 'Enter') { e.preventDefault(); handleRouteTrace(); } });
@@ -4046,7 +4172,10 @@
             ['dt-title', '全链路路由追踪 · 排障诊断', 'End-to-End Route Trace'],
             ['dt-note', '只读输入任意域名或 IPv4，1 秒定位「客户端接管 → DNS 上游与解析 → PF 内核旁路 → DAED 路由规则」完整路径。', 'Read-only trace for any domain or IPv4 across Client Scope → DNS → PF Kernel Bypass → DAED Routing Rule.'],
             ['lbl-dt-run', '开始追踪', 'Trace Route'],
-            ['lbl-sweep-states', '清扫 WAN 旧状态', 'Sweep Stale WAN States']
+            ['lbl-sweep-states', '清扫 WAN 旧状态', 'Sweep Stale WAN States'],
+            ['dl-title', '规则隐蔽冲突与 DoH/DoT 干扰自检', 'Rule Conflict Audit & DoH/DoT Detector'],
+            ['dl-note', '只读扫描 DNS/路由不对称（防 <daed_route4> 截胡）、被前置 geosite:cn 遮蔽的死规则、外区 App Store 跨区撕裂，以及局域网私连 DoH/DoT 终端。', 'Read-only audit for DNS/routing asymmetry, geosite:cn shadowed rules, Apple subscription split-brain, and LAN clients bypassing transparent DNS via DoH/DoT.'],
+            ['lbl-dl-run', '重新扫描', 'Rescan']
         ];
         texts.forEach(function(item) {
             var el = ds(item[0]);
@@ -4057,6 +4186,7 @@
         if (ds('dt-target')) ds('dt-target').placeholder = T('域名或 IPv4，例如 openai.com / www.baidu.com / 1.1.1.1', 'Domain or IPv4, e.g. openai.com / 1.1.1.1');
         if (ds('dt-client')) ds('dt-client').placeholder = T('客户端 IP（留空模拟受管设备）', 'Optional client IPv4');
         if (lastTraceRes) renderTraceResult(lastTraceRes);
+        if (lastLintRes) renderRuleLint(lastLintRes);
         renderLanHosts();
         scopeButtons.forEach(function(b) {
             var label = scopeText(b.dataset.scope);

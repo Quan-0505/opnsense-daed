@@ -134,9 +134,26 @@ $.ajax = function(req) {
             verdict: 'daed_rule',
             verdict_target: 'ai',
             scope: {client_ip: body.client_ip || '', mode: 'lan', intercepted: true, reason: 'managed_lan'},
-            dns: {kind: 'domain', query: body.target || 'openai.com', resolved_ips: ['104.18.32.47'], dns_hijack: true, upstream: 'googledns', rule_line: 12, rule_summary: 'fallback'},
-            pf: {table: 'daed_route4', any_bypassed: false, all_bypassed: false, ips: [{ip: '104.18.32.47', pf_bypass: false}]},
+            dns: {kind: 'domain', query: body.target || 'openai.com', resolved_ips: ['104.18.32.47'], dns_hijack: true, upstream: 'googledns', upstream_kind: 'overseas', host_dns_mismatch: false, rule_line: 12, rule_summary: 'fallback'},
+            pf: {table: 'daed_route4', any_bypassed: false, all_bypassed: false, host_dns_bypassed: false, ips: [{ip: '104.18.32.47', pf_bypass: false}]},
             route: {proto: 'tcp', port: 443, matched: true, outbound: 'ai', rule_line: 18, rule_summary: 'domain(suffix:openai.com)'}
+        });
+    } else if (op === 'ruleLint') {
+        Object.assign(data, {
+            status: 'ok',
+            ok: false,
+            rules: {
+                status: 'ok',
+                ok: true,
+                findings: [],
+                stats: {dns_rules: 8, route_rules: 24, warnings: 0, infos: 0, china_bypass_active: true}
+            },
+            doh_dot: {
+                status: 'ok',
+                count: 1,
+                window_sec: 3600,
+                clients: [{ip: '192.0.2.35', hits: 4, endpoints: ['dns.google:853 (×2)', 'dns.google:443 (×2)'], last_seen: '07:47:17'}]
+            }
         });
     } else if (op === 'sweepStates') {
         window.sweepCalled = (window.sweepCalled || 0) + 1;
@@ -301,6 +318,12 @@ def check_features(browser, width, dark):
         fits("#dt-panel")
         page.locator("#btn-sweep-states").click()
         assert page.evaluate("window.sweepCalled") >= 1
+        # 5. Verify 3.14.0 Rule Conflict Audit & DoH/DoT Bypass Detector panel
+        expect(page.locator("#dl-panel")).to_be_visible()
+        expect(page.locator("#dl-badge")).to_contain_text("1")
+        expect(page.locator("#dl-list")).to_contain_text("192.0.2.35")
+        page.locator("#dl-run").click()
+        fits("#dl-panel")
         fits("#pane-diagnose")
 
         assert not errors, errors

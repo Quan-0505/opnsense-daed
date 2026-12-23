@@ -2,10 +2,11 @@
 
 **简体中文** | [English](README.en.md)
 
-本插件把 Rust DAED 接入 OPNsense，透明接管由 PF 和 FreeBSD TUN 共同完成，既可作为**单机 OPNsense All-in-One 主路由透明网关**（平滑替代旁路 Linux `daed` 虚拟机），也可作为通用独立插件通过静态 `pkg` 软件源分发维护。下文以插件 **3.13.0**、OPNsense 26.7、FreeBSD 15.1 amd64 为验收环境。插件、Rust 核心与内嵌面板各自有版本号。OPNsense 页标题右侧的版本标识显示已安装核心的产品版本，例如 `v3.13.0`。它复用状态接口，升级或回退后随下一次刷新更新。读不到版本时隐藏，内嵌面板的版本单独计算。
+本插件把 Rust DAED 接入 OPNsense，透明接管由 PF 和 FreeBSD TUN 共同完成，既可作为**单机 OPNsense All-in-One 主路由透明网关**（平滑替代旁路 Linux `daed` 虚拟机），也可作为通用独立插件通过静态 `pkg` 软件源分发维护。下文以插件 **3.14.0**、OPNsense 26.7、FreeBSD 15.1 amd64 为验收环境。插件、Rust 核心与内嵌面板各自有版本号。OPNsense 页标题右侧的版本标识显示已安装核心的产品版本，例如 `v3.14.0`。它复用状态接口，升级或回退后随下一次刷新更新。读不到版本时隐藏，内嵌面板的版本单独计算。
 
-> **3.13.0** 在 3.12.0 基础上新增 **OPNsense 26.7 原生首页大厅 Widget 与 `/api/daed/service/health` 健康端点（含看门狗 syslog 联动）**、**PPPoE 换址与开机无 NAT 陈旧 PF State 手术刀式精准清扫（第 11 项体检）**，以及**任意域名 / IPv4 一键四层全链路路由追踪**。详见 [3.13.0 交付与验收报告](docs/release-3.13.0.md)、[3.12.0 免 SSH 升级闭环与设备可视化点选报告](docs/release-3.12.0.md) 与 [现场状态与验收清单](STATUS.md)。
+> **3.14.0** 在 3.13.0 基础上新增 **规则隐蔽冲突静态自检（DNS/路由不对称、`geosite:cn` 死规则遮蔽、外区 App Store 订阅跨区撕裂）**、**全链路追踪器 2.0（区分宿主机缓存与海外上游解析，消除假阳性 PF 旁路误判）**、**局域网终端私连 DoH/DoT 绕过检测（13 项体检）**，并合流 OPNsense 单点免登与 API 禁缓存。详见 [3.14.0 交付与验收报告](docs/release-3.14.0.md)、[3.13.0 原生大厅卡片与路由追踪报告](docs/release-3.13.0.md) 与 [现场状态与验收清单](STATUS.md)。
 
+- [3.14.0 规则隐蔽冲突自检、全链路追踪 2.0 与 DoH/DoT 干扰检测](docs/release-3.14.0.md)
 - [3.13.0 原生大厅卡片、WAN 陈旧状态精准清扫与全链路路由追踪](docs/release-3.13.0.md)
 - [3.12.0 免 SSH 升级闭环、局域网设备可视化点选与开源交付验收](docs/release-3.12.0.md)
 - [3.11.0 单机 All-in-One 迁移、受保护热升级、连接池自愈与静态 pkg 源指南](docs/all-in-one-and-upgrade-3.11.0.md)

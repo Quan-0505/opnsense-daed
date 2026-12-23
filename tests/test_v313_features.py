@@ -262,7 +262,8 @@ class V313ArtifactsAndWidgetTests(unittest.TestCase):
         self.assertIn("/usr/bin/logger -t daed", wd)
 
         ver = json.loads((ROOT / "os-daed/usr/local/opnsense/version/daed").read_text(encoding="utf-8"))
-        self.assertEqual(ver["product_version"], "3.13.0")
+        parts = tuple(int(x) for x in ver["product_version"].split(".")[:2])
+        self.assertGreaterEqual(parts, (3, 13))
 
 
 if __name__ == "__main__":

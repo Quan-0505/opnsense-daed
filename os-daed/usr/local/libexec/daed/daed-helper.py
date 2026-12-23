@@ -27,6 +27,7 @@ import daed_migrate as migrate
 import daed_hosts as hosts_mod
 import daed_states as states_mod
 import daed_trace as trace_mod
+import daed_lint as lint_mod
 
 ENV_FILE = Path("/usr/local/etc/daed/daed.env")
 PID_FILE = Path("/var/run/daed/daed.pid")
@@ -2064,6 +2065,22 @@ def diagnose():
                 add("WAN 状态健康", "warn", f"{w_if} · " + "，".join(parts))
             else:
                 add("WAN 状态健康", "pass", f"{w_if} · 未发现无 NAT 或换址陈旧状态")
+        rule_report = lint_mod.audit_rules(DB_FILE, env)
+        if rule_report.get("status") == "ok":
+            warns = [f for f in rule_report.get("findings", []) if f.get("severity") == "warn"]
+            st = rule_report.get("stats", {})
+            if warns:
+                add("规则一致性自检", "warn", f"发现 {len(warns)} 项冲突 · {warns[0]['summary']}")
+            else:
+                add("规则一致性自检", "pass", f"已核查 {st.get('dns_rules', 0)} 条 DNS / {st.get('route_rules', 0)} 条路由规则，未发现不对称或遮蔽冲突")
+        doh_report = lint_mod.detect_client_doh_dot(LOG_FILE.parent)
+        if doh_report.get("status") == "ok":
+            doh_clients = doh_report.get("clients", [])
+            if doh_clients:
+                top = "；".join(f"{c['ip']} → {', '.join(c['endpoints'][:2])}" for c in doh_clients[:3])
+                add("终端加密 DNS 干扰", "warn", f"近 1 小时发现 {len(doh_clients)} 台设备直连外部 DoH/DoT（可能绕过分流 DNS）：{top}")
+            else:
+                add("终端加密 DNS 干扰", "pass", "近 1 小时未发现局域网设备直连外部 DoH/DoT 绕过分流 DNS")
     snaps = [p for p in BACKUP_DIR.glob("daed-*.db") if p.is_file() and p.stat().st_size]
     add("数据库热备", "pass" if snaps else "warn",
         f"现有 {len(snaps)} 份非空快照" if snaps else "尚无可见的非空快照")
@@ -2453,10 +2470,29 @@ def trace_route_action(payload=""):
     return 0
 
 
+def rule_lint_action():
+    try:
+        env = policy_env()
+        rules_res = lint_mod.audit_rules(DB_FILE, env)
+        doh_res = lint_mod.detect_client_doh_dot(LOG_FILE.parent)
+        res = {
+            "status": "ok",
+            "ok": bool(rules_res.get("ok")) and doh_res.get("count", 0) == 0,
+            "rules": rules_res,
+            "doh_dot": doh_res,
+        }
+    except (ValueError, OSError, RuntimeError, sqlite3.Error) as exc:
+        res = {"status": "failed", "error": str(exc)}
+    print(json.dumps(res, ensure_ascii=False))
+    return 0
+
+
 def main():
     cmd = sys.argv[1] if len(sys.argv) > 1 else "telemetry"
     if cmd == "health":
         sys.exit(health_action())
+    if cmd == "rule-lint":
+        sys.exit(rule_lint_action())
     if cmd in ("sweep-states", "sweep-states-dry"):
         sys.exit(sweep_states_action(dry_run=(cmd == "sweep-states-dry")))
     if cmd == "trace-route":
