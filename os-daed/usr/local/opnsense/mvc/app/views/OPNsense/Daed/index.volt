@@ -907,9 +907,9 @@
                             </td>
                         </tr>
                         <tr>
-                            <td><i class="fa fa-info-circle text-muted"></i> 内核旁路</td>
+                            <td><i class="fa fa-info-circle text-muted"></i> 内核直连</td>
                             <td>
-                                <select aria-label="内核旁路" class="form-control" id="f-bypass-mode">
+                                <select aria-label="内核直连" class="form-control" id="f-bypass-mode">
                                     <option value="geoip_cn">内置 GeoIP · 私网与大陆 IP</option>
                                     <option value="alias_cn">ChinaRoute · 统一国内 IPv4</option>
                                     <option value="hybrid_cn">混合模式 · ChinaRoute 与内置 GeoIP</option>
@@ -925,7 +925,7 @@
                                     <label for="f-route-keep">联动例外 · 保留 DAED 判断</label>
                                     <input type="text" id="f-route-keep" class="form-control daed-mono" autocomplete="off"
                                            maxlength="3000" placeholder="可选，填写 IPv4 或网段，用逗号分隔">
-                                    <span class="daed-help-text">仅从别名新增的旁路范围中排除，原有直连保持优先。自动同步每分钟检查更改，至少每 10 分钟核对一次完整表。异常时保留上一版。</span>
+                                    <span class="daed-help-text">仅从别名新增的直连范围中排除，原有直连保持优先。自动同步每分钟检查更改，至少每 10 分钟核对一次完整表。异常时保留上一版。</span>
                                     <div id="dr-options-preview" role="status"></div>
                                 </div>
                             </td>
@@ -1060,7 +1060,7 @@
                     <div><span>防火墙原始条目</span><b id="dr-all">—</b><small>IPv4 和 IPv6</small></div>
                     <div><span>IPv4 网段</span><b id="dr-ipv4">—</b><small>参与联动</small></div>
                     <div><span>归并后前缀</span><b id="dr-compact">—</b><small>等价合并 IPv4</small></div>
-                    <div><span>内核 IPv4 旁路</span><b id="dr-active">—</b><small id="dr-verified">等待核验</small></div>
+                    <div><span>内核 IPv4 直连</span><b id="dr-active">—</b><small id="dr-verified">等待核验</small></div>
                 </div>
                 <div id="dr-time" class="dr-note"></div>
                 <div id="dr-error" class="dr-notice" role="status" hidden></div>
@@ -1094,7 +1094,7 @@
                         <section class="da-card" id="da-egress" aria-label="按访问速度选路" hidden></section>
                         <section class="da-card" id="da-cross" aria-label="跨层核验"></section>
                         <div class="da-foot">
-                            <span class="dr-note">普通连接命中 PF 旁路时，交回防火墙处理。单独接管的 DNS 和已排除设备按各自规则处理。</span>
+                            <span class="dr-note">普通连接命中 PF 直连时，交回防火墙处理。单独接管的 DNS 和已排除设备按各自规则处理。</span>
                             <button type="button" id="da-dns" class="btn btn-default">查看 DNS <i class="fa fa-arrow-right" aria-hidden="true"></i></button>
                             <button type="button" id="da-routing" class="btn btn-default">查看路由 <i class="fa fa-arrow-right" aria-hidden="true"></i></button>
                         </div>
@@ -1140,7 +1140,7 @@
                 <div class="du-head">
                     <div>
                         <h3 id="dt-title">全链路路由追踪 · 排障诊断</h3>
-                        <p id="dt-note">只读输入任意域名或 IPv4，1 秒定位「客户端接管 → DNS 上游与解析 → PF 内核旁路 → DAED 路由规则」完整路径。</p>
+                        <p id="dt-note">只读输入任意域名或 IPv4，1 秒定位「客户端接管 → DNS 上游与解析 → PF 内核直连 → DAED 路由规则」完整路径。</p>
                     </div>
                 </div>
                 <div class="dt-form">
@@ -1281,13 +1281,26 @@
         // A saved pop-out link must work before this browser has visited the console.
         // Never accept a host, API path or redirect destination from the query string.
         var params = new URLSearchParams(window.location.search);
-        if (params.get('daed_standalone') === '1') {
-            var key = params.get('panel');
-            var section = appKeys.includes(key) && key !== 'overview' ? '#/?panel=' + key : '';
-            window.location.replace('/daed-ui/' + section);
-            return true;
-        }
-        consoleFrame.src = '/daed-ui/#/';
+        var isStandalone = params.get('daed_standalone') === '1';
+        var finishMount = function () {
+            if (isStandalone) {
+                var key = params.get('panel');
+                var section = appKeys.includes(key) && key !== 'overview' ? '#/?panel=' + key : '';
+                window.location.replace('/daed-ui/' + section);
+                return;
+            }
+            consoleFrame.src = '/daed-ui/#/';
+        };
+        fetch('/api/daed/service/sessionToken', { credentials: 'same-origin' })
+            .then(function (r) { return r.ok ? r.json() : null; })
+            .then(function (d) {
+                if (d && d.status === 'ok' && d.token) {
+                    try { window.localStorage.setItem('token', d.token); } catch (e) {}
+                }
+            })
+            .catch(function () {})
+            .finally(finishMount);
+        if (isStandalone) return true;
     }
 
     // Use the workspace width supplied by OPNsense. Measure natural content,
@@ -1473,7 +1486,7 @@
             });
             grid.appendChild(link);
         }
-        var titleText=isUnified?tr('国内 IPv4 · ChinaRoute','CN IPv4 · ChinaRoute'):tr('混合旁路 · ChinaRoute','Hybrid · ChinaRoute');
+        var titleText=isUnified?tr('国内 IPv4 · ChinaRoute','CN IPv4 · ChinaRoute'):tr('混合直连 · ChinaRoute','Hybrid · ChinaRoute');
         var live=lastTelemetry.status==='running' && (lastTelemetry.pf||{}).direct_table==='daed_route4';
         var bad=r.error || !live || (isUnified && (!r.revision || r.coreRevision!==r.revision))
             || lastTelemetry.pf.direct_table_entries!==r.entries
@@ -2176,7 +2189,7 @@
         ds('dr-help').textContent=({
             geoip_cn:T('使用内置 GeoIP，私网和大陆地址沿用系统策略。','Built-in GeoIP: private and CN destinations follow existing firewall rules.'),
             alias_cn:T('防火墙和 DAED 统一用 ChinaRoute 判断国内 IPv4。GeoSite 负责域名，GeoIP 保留私网、Telegram 和 IPv6 等规则。','PF and DAED share ChinaRoute for CN IPv4. GeoSite handles domains; GeoIP keeps private, Telegram and other ranges.'),
-            hybrid_cn:T('合并内置直连表与 ChinaRoute 的 IPv4 地址。新增旁路由防火墙后续规则处理。','Merge built-in direct ranges with ChinaRoute IPv4 entries.'),
+            hybrid_cn:T('合并内置直连表与 ChinaRoute 的 IPv4 地址。新增直连由防火墙后续规则处理。','Merge built-in direct ranges with ChinaRoute IPv4 entries.'),
             private_only:T('保留私网、本机和自定义直连，其他受管连接交给 DAED。','Bypass only private, local and custom direct CIDRs; route all other managed traffic to DAED.')
         })[mode] || '';
         ds('dr-options-preview').textContent='';
@@ -2277,7 +2290,7 @@
         auditPair(box,'PF 运行表',proof.invalidTable?'格式异常':auditEvidence(live),proof.invalidTable || (live && !live.equal));
         if(proof.anchor===false)auditPair(box,'接管规则','运行状态待核对',true);
         var desc=live?'PF 实际覆盖 '+routeNumber(live.observed)+' 个地址，按基础直连和保留例外单独核对。':
-            '未取得在用旁路表，仅显示已完成的检查。';
+            '未取得在用直连表，仅显示已完成的检查。';
         auditNode(box,'div','dr-note',desc+(p.error||''));
     }
     function renderPolicyAudit(report) {
@@ -2295,14 +2308,14 @@
         auditPair(counts,'被前序规则覆盖',c.conflict,c.conflict);
         auditPair(counts,'条件互斥',c.impossible,c.impossible);
         auditPair(counts,'同一动作重复',c.duplicate,c.duplicate);
-        auditPair(counts,'与旁路重叠',c.bypass,c.bypass);
+        auditPair(counts,'与直连重叠',c.bypass,c.bypass);
         auditPair(counts,'优先级提示',c.priority);
         auditPair(counts,'进程条件',c.process);
         if(c.base)auditPair(box,'仅涉及基础直连',c.base+' 条规则');
         if(incomplete)auditPair(box,'未完整核对',r.limited?'达到检查上限':c.skipped?c.skipped+' 项跳过':'请核对兜底',true);
         var desc='按已选路由的行号和顺序检查 TCP、UDP。';
         if(r.symbolic)desc+=r.symbolic+' 条含地址库、域名库或正则条件，仅按相同条件推断，不展开全部内容。';
-        desc+=r.pfChecked?'已对照 '+r.pfChecked+' 条显式目标 IP 规则与 PF 旁路。':'未对照具体目标 IP 规则。';
+        desc+=r.pfChecked?'已对照 '+r.pfChecked+' 条显式目标 IP 规则与 PF 直连。':'未对照具体目标 IP 规则。';
         auditNode(box,'div','dr-note',desc);
         if(!r.issues.length)return;
         var details=auditNode(box,'details');
@@ -2327,7 +2340,7 @@
                 conflict:['被前序规则覆盖',ref+'已覆盖全部条件，后面的不同动作无法生效。'],
                 impossible:['条件互斥','同一条规则的条件无法同时满足。'],
                 duplicate:['同一动作重复',ref+'已覆盖全部条件，且动作相同。'],
-                bypass:['与旁路重叠','目标范围中有 '+routeNumber(issue.addresses)+' 个 IPv4 地址命中旁路。'+
+                bypass:['与直连重叠','目标范围中有 '+routeNumber(issue.addresses)+' 个 IPv4 地址命中直连。'+
                     (issue.added===0?'它们已在基础直连表中。':'请核对接管例外。')],
                 base:['基础直连提示','取反后的范围与 '+routeNumber(issue.addresses)+' 个基础直连地址重叠，ChinaRoute 未新增重叠。'],
                 priority:['优先级提示',issue.udp443?
@@ -2425,7 +2438,7 @@
     function renderCrossAudit(x) {
         var names=['百度','腾讯','Google','YouTube','ChatGPT','GitHub','Telegram','Telegram API',
                    'Kimi','MiniMax','Moonshot','Qoder','Qwen','QwenLM'];
-        var roles={pf:'PF 旁路',direct:'直连',proxy:'代理组',ai:'AI 组',tg:'Telegram 组',block:'拦截',group:'其他组'};
+        var roles={pf:'PF 直连',direct:'直连',proxy:'代理组',ai:'AI 组',tg:'Telegram 组',block:'拦截',group:'其他组'};
         var title='跨层核验';
         if(!x || !Array.isArray(x.examples) || !x.hints || !Array.isArray(x.operators)) {
             var errors={unverified:'当前没有同时核实 IPv4 接管范围、PF 运行表和核心版本。',
@@ -2462,12 +2475,12 @@
         if(!x.dnsManaged)alertText('未启用受管来源的 DNS 接管，DNS 一栏只展示已保存的解析规则。');
         if(x.truncated)alertText('域名样例达到上限，下方仅展示已核对部分。');
         if(h.loop)alertText('有 '+h.loop+' 个样例命中循环的 DNS 转发规则。请核对响应规则及兜底目标。');
-        if(x.telegramOverlap)alertText('Telegram 地址范围内有 '+routeNumber(x.telegramOverlap)+' 个地址已在 PF 旁路中。');
+        if(x.telegramOverlap)alertText('Telegram 地址范围内有 '+routeNumber(x.telegramOverlap)+' 个地址已在 PF 直连中。');
         if(warnings.length) {
             var first=warnings[0], issue=sample.detail[first.id], affected=names[first.id]||'站点';
             var msg=issue.exitMismatch?'有地址未命中选定出口，请复核域名和防火墙规则。':issue.nonPublic?'返回了非公网地址。请复核解析结果。':issue.rejected?'有应答与拒绝规则不一致。':
                 issue.redirect?'响应规则会转交其他上游，需核对实际选择。':
-                issue.unique+' 个不同地址中，'+issue.uniquePF+' 个命中 PF 旁路。命中时，后续代理或拦截规则不会执行。';
+                issue.unique+' 个不同地址中，'+issue.uniquePF+' 个命中 PF 直连。命中时，后续代理或拦截规则不会执行。';
             alertText(affected+' · '+msg+(warnings.length>1?' 共 '+warnings.length+' 个站点需复核。':''));
         }
         if(!measured) {
@@ -2492,7 +2505,7 @@
         var controls=auditNode(box,'div','cx-controls');
         var more=button(controls,'cx-more','',function(){expanded=!expanded;draw();});
         var note=auditNode(controls,'span','dr-note','仅核对受管 IPv4 客户端。核验不会发起新查询。');
-        var labels=['站点','GeoSite','DNS 请求','旁路 / 地址','TCP 443','UDP 443'];
+        var labels=['站点','GeoSite','DNS 请求','直连 / 地址','TCP 443','UDP 443'];
         function cell(tr,index,cls,value,line) {
             var td=auditNode(tr,'div',cls);td.setAttribute('role','cell');
             if(index)auditNode(td,'span','cx-inline',labels[index]);
@@ -2527,18 +2540,18 @@
             if(row.selection)line('按速度选路',(roles[row.selection]||'未确认')+' · '+(d?
                 (d.exitMismatch?'实测应答存在差异':'本轮应答按同一出口处理'):'下方为应用测速结果前的原始路由'));
             if(d) {
-                line('地址归属',d.unique+' 个不同地址，'+d.uniqueCN+' 个命中 ChinaRoute，'+d.uniquePF+' 个进入 PF 旁路');
+                line('地址归属',d.unique+' 个不同地址，'+d.uniqueCN+' 个命中 ChinaRoute，'+d.uniquePF+' 个进入 PF 直连');
                 line('样本计数',d.requests+' 次查询，共 '+d.answers+' 条 A 记录。下方按每次应答内去重的记录数统计。');
                 list.forEach(function(p){
                     var target=roles[targets[p[3]]]||'其他组';
                     var original=row[p[1]?'udp':'tcp'];
                     var changed=row.selection && original && original.line===p[2] && roles[original.action]!==target;
                     var match='第 '+p[2]+' 行 · '+(changed?roles[original.action]+'，择优后'+target:target);
-                    line((p[1]?'UDP':'TCP')+' 443',p[5]+' 条 · '+(p[4]?'PF 旁路，跳过路由。若进入核心会命中'+match:match));
+                    line((p[1]?'UDP':'TCP')+' 443',p[5]+' 条 · '+(p[4]?'PF 直连，跳过路由。若进入核心会命中'+match:match));
                 });
             }else{
                 line('判断范围','已识别域名，按没有其他 IP 条件命中的 IPv4 地址推演。');
-                line('PF 旁路',row.conditional?'部分目标地址可提前旁路，后续规则可能不执行。':'在本次推演范围内未发现域名规则被提前旁路。');
+                line('PF 直连',row.conditional?'部分目标地址可提前直连，后续规则可能不执行。':'在本次推演范围内未发现域名规则被提前直连。');
                 ['tcp','udp'].forEach(function(proto){
                     var hit=row[proto]||{};
                     line(proto.toUpperCase()+' 443',row.server<0?'请求已拒绝':
@@ -2562,7 +2575,7 @@
             model.setAttribute('aria-pressed',String(!sampled));
             filter.hidden=!sampled || !warnings.length;
             filter.setAttribute('aria-pressed',String(only));
-            labels[3]=sampled?'旁路 / 地址':'旁路影响';
+            labels[3]=sampled?'直连 / 地址':'直连影响';
             intro.textContent=sampled?routeTime(sample.checked)+' · 两台受管设备 · '+t.requests+
                 ' 次 DNS 查询。按站点去重，结合已选规则回放。点击站点可查看命中行号。':
                 '假设识别到域名，目标在国内表外，未命中其他 IP 条件。点击站点可查看明细。';
@@ -2604,7 +2617,7 @@
         auditPair(stats,'DNS 请求 / 响应规则',x.request+' / '+x.response+' 条');
         auditPair(stats,'国内与其他分类重叠',routeNumber(x.literalOverlap)+' 处');
         auditPair(stats,'受解析结果影响的样例',routeNumber(h.conditional||0)+' 个');
-        if(x.telegram)auditPair(stats,'Telegram 地址命中旁路',routeNumber(x.telegramOverlap)+' 个',x.telegramOverlap);
+        if(x.telegram)auditPair(stats,'Telegram 地址命中直连',routeNumber(x.telegramOverlap)+' 个',x.telegramOverlap);
         var areas={cn:'地址在国内表内',private:'私网地址',outside:'地址在国内表外',host:'域名上游',ipv6:'IPv6 上游'};
         x.operators.forEach(function(op){auditPair(stats,'上游 '+op.id+' · 第 '+op.line+' 行',op.type.toUpperCase()+' · '+areas[op.area]);});
         auditNode(details,'div','dr-note','DNS 上游按配置顺序编号。上游地址分类只说明地址归属。网关连接上游与客户端进入 PF 使用各自的规则。');
@@ -2660,10 +2673,10 @@
                     box.textContent=summary+' IPv6 '+routeNumber(p.ipv6)+' 条不参与联动。此预览不应用表单改动。'+(p.error||'');
                 } else {
                     var changed=p.incoming || p.outgoing;
-                    box.textContent=summary+(changed?' 相比当前旁路，新增 '+routeNumber(p.incoming)+' 个地址，移出 '+
+                    box.textContent=summary+(changed?' 相比当前直连，新增 '+routeNumber(p.incoming)+' 个地址，移出 '+
                         routeNumber(p.outgoing)+' 个地址。':' 地址覆盖范围未变化。')+
                         (p.protected?' 其中 '+routeNumber(p.protected)+' 个例外仍由 DAED 判断。':'')+
-                        ' 预计共 '+routeNumber(p.entries)+' 条 IPv4 旁路。'+(p.error||'');
+                        ' 预计共 '+routeNumber(p.entries)+' 条 IPv4 直连。'+(p.error||'');
                 }
                 return;
             }
@@ -2671,7 +2684,7 @@
                 box.textContent='回退已核验。手动同步后才会继续自动更新。';
             } else {
                 box.textContent=reply.changed?(reply.chinaroute && reply.chinaroute.mode==='alias_cn'?
-                    '同步成功，已核对防火墙旁路表和 DAED 核心版本。':'同步成功，已逐条核对内核表。'):'核对完成，地址范围未变化。';
+                    '同步成功，已核对防火墙直连表和 DAED 核心版本。':'同步成功，已逐条核对内核表。'):'核对完成，地址范围未变化。';
             }
         }).fail(function() {
             box.textContent=boxId==='da-status'?'连接失败，本次未完成核验，请重试。':'连接失败，未能确认联动状态。';
@@ -2699,7 +2712,7 @@
     });
     ds('dr-rollback').addEventListener('click',function(){
         var r=(lastTelemetry||{}).chinaroute||{};
-        ds('dr-question').textContent=(r.previous?'恢复上一次通过校验的 ChinaRoute 快照？':'撤下别名新增的旁路，返回当前模式的基础表？')+
+        ds('dr-question').textContent=(r.previous?'恢复上一次通过校验的 ChinaRoute 快照？':'撤下别名新增的直连，返回当前模式的基础表？')+
             ' 自动更新将暂停，防火墙别名保持原样。';
         ds('dr-confirm').hidden=false;
         ds('dr-no').focus();
@@ -3112,7 +3125,7 @@
             var v4=pf.direct_table==='daed_route4';
             ds('srv-rules').textContent=ok && pf.routes>0 && Number.isSafeInteger(direct) && direct>=0?
                 (hostEn?((v4?' · IPv4 bypass ':' · PF table ')+direct.toLocaleString('en-US')):
-                ((v4?' · IPv4 旁路 ':' · PF 地址表 ')+direct.toLocaleString('zh-CN')+' 条')):'';
+                ((v4?' · IPv4 直连 ':' · PF 地址表 ')+direct.toLocaleString('zh-CN')+' 条')):'';
             var statusLink=ds('srv-status-tag');
             statusLink.title=ds('srv-summary').textContent+(hostEn?
                 (v4?'. Each entry is an IPv4 address or CIDR. Click to open Diagnostics.':'. PF table counts IPv4 and IPv6 prefixes. Click to open Diagnostics.'):
@@ -3136,7 +3149,7 @@
         'DAED 服务进程':'DAED Daemon Process',
         '控制通道':'Control Socket',
         '虚拟网卡':'TUN Interface',
-        'PF 旁路与牵引':'PF Bypass & Redirection',
+        'PF 直连与牵引':'PF Bypass & Redirection',
         '透明 DNS 劫持':'Transparent DNS Interception',
         'DAED DNS 出口':'DAED DNS Egress',
         '看门狗':'Watchdog',
@@ -3851,7 +3864,7 @@
             box.className = 'dt-verdict dt-ok';
             box.textContent = hostEn
                 ? ('Verdict: Matched PF kernel bypass table <' + (res.pf && res.pf.table || 'daed_direct') + '> → direct at kernel layer (never enters TUN).')
-                : ('综合结论：命中 PF 内核旁路表 <' + (res.pf && res.pf.table || 'daed_direct') + '>，数据包在内核层直接直连，不进入 TUN。');
+                : ('综合结论：命中 PF 内核直连表 <' + (res.pf && res.pf.table || 'daed_direct') + '>，数据包在内核层直接转发，不进入 TUN。');
         } else if (v === 'daed_rule') {
             box.className = 'dt-verdict dt-ok';
             box.textContent = hostEn
@@ -3869,8 +3882,8 @@
         var dnVal = dn.upstream ? (T('上游: ', 'Upstream: ') + dn.upstream) : (ips.length ? ips[0] : T('未解析到 A 记录', 'No IPv4 answer'));
         var dnSub = (ips.length ? ('IPv4: ' + ips.slice(0, 3).join(', ')) : T('无 A 记录', 'No A record')) +
             (dn.rule_summary ? (' · ' + dn.rule_summary) : '');
-        var pfVal = pf.all_bypassed ? T('内核直连旁路', 'Kernel Direct Bypass')
-            : (pf.any_bypassed ? T('部分 IP 命中旁路', 'Partial PF Bypass') : T('未命中旁路 → 进 TUN', 'Not Bypassed → TUN'));
+        var pfVal = pf.all_bypassed ? T('内核直连', 'Kernel Direct Bypass')
+            : (pf.any_bypassed ? T('部分 IP 命中直连', 'Partial PF Bypass') : T('未命中直连 → 进 TUN', 'Not Bypassed → TUN'));
         var pfSub = '<' + (pf.table || 'daed_direct') + '> · ' +
             (Array.isArray(pf.ips) && pf.ips.length ? pf.ips.slice(0, 3).map(function(x) { return x.ip + (x.pf_bypass ? ' ✓' : ' ×'); }).join(', ') : '-');
         var rtVal = rt.matched ? (T('出口: ', 'Outbound: ') + rt.outbound) : T('未匹配', 'Unmatched');
@@ -3880,7 +3893,7 @@
         var steps = [
             [T('① 客户端接管判定', '1. Client Scope'), scVal, scSub],
             [T('② DNS 策略与解析', '2. DNS Policy & A Record'), dnVal, dnSub],
-            [T('③ PF 内核直连旁路', '3. PF Kernel Bypass'), pfVal, pfSub],
+            [T('③ PF 内核直连', '3. PF Kernel Bypass'), pfVal, pfSub],
             [T('④ DAED 路由规则', '4. DAED Routing Rule'), rtVal, rtSub]
         ];
         grid.innerHTML = steps.map(function(s) {
@@ -4044,7 +4057,7 @@
             ['ob-go-scope', '定位到接管范围', 'Jump to Scope'],
             ['nic-heading', '网卡与硬件卸载', 'NICs & Hardware Offload'],
             ['dt-title', '全链路路由追踪 · 排障诊断', 'End-to-End Route Trace'],
-            ['dt-note', '只读输入任意域名或 IPv4，1 秒定位「客户端接管 → DNS 上游与解析 → PF 内核旁路 → DAED 路由规则」完整路径。', 'Read-only trace for any domain or IPv4 across Client Scope → DNS → PF Kernel Bypass → DAED Routing Rule.'],
+            ['dt-note', '只读输入任意域名或 IPv4，1 秒定位「客户端接管 → DNS 上游与解析 → PF 内核直连 → DAED 路由规则」完整路径。', 'Read-only trace for any domain or IPv4 across Client Scope → DNS → PF Kernel Bypass → DAED Routing Rule.'],
             ['lbl-dt-run', '开始追踪', 'Trace Route'],
             ['lbl-sweep-states', '清扫 WAN 旧状态', 'Sweep Stale WAN States']
         ];
@@ -4078,7 +4091,7 @@
         var enCells = {
             '启用服务':'Enable Service',
             '托管 LAN / VLAN 接口':'Managed LAN / VLAN Interfaces',
-            '内核旁路':'Kernel Bypass Mode',
+            '内核直连':'Kernel Bypass Mode',
             '透明 DNS 劫持':'Transparent DNS Hijack',
             'IPv6 透明代理牵引':'IPv6 Transparent Proxy',
             '虚拟网卡 MTU':'TUN MTU',

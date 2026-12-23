@@ -2,9 +2,9 @@ name: Build & Verify OPNsense os-daed Package
 
 on:
   push:
-    branches: [ main, opnsense-port ]
+    branches: [ craftls, opnsense-port ]
   pull_request:
-    branches: [ main, opnsense-port ]
+    branches: [ craftls, opnsense-port ]
   workflow_dispatch:
     inputs:
       version:
