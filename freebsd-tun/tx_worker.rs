@@ -24,6 +24,7 @@ struct Bundle {
     ends: [usize; GROUP + 1],
     count: usize,
     completed: Writes,
+    hard_error: bool,
     cpu: Option<u64>,
     submitted: Instant,
 }
@@ -34,6 +35,7 @@ impl Bundle {
             ends: [0; GROUP + 1],
             count: 0,
             completed: Writes::default(),
+            hard_error: false,
             cpu: None,
             submitted: Instant::now(),
         }
@@ -48,6 +50,7 @@ impl Bundle {
         for edge in self.ends[..=self.count].windows(2) {
             let frame = &self.data[edge[0]..edge[1]];
             let mut retry = false;
+            let mut backoff_us = 50u64;
             loop {
                 match send(fd, frame) {
                     Outcome::Sent => {
@@ -58,6 +61,7 @@ impl Bundle {
                     }
                     Outcome::Error => {
                         done.failed += 1;
+                        self.hard_error = true;
                         *blocked = None;
                     }
                     Outcome::Blocked => {
@@ -66,10 +70,16 @@ impl Bundle {
                             && blocked.get_or_insert_with(Instant::now).elapsed() < RETRY_LIMIT
                         {
                             retry = true;
-                            thread::sleep(Duration::from_millis(1));
+                            if backoff_us <= 50 {
+                                thread::yield_now();
+                            } else {
+                                thread::sleep(Duration::from_micros(backoff_us));
+                            }
+                            backoff_us = (backoff_us * 2).min(1000);
                             continue;
                         }
                         // Do not restart the deadline for each member of a blocked train.
+                        // Transient TUN queue congestion drops the frame instead of permanently retiring tx_worker.
                         done.failed += 1;
                     }
                 }
@@ -173,10 +183,11 @@ impl Writer {
         if let Some(ns) = b.cpu.take() {
             writes.writer.cpu_us = ns / 1000;
         }
-        if b.completed.failed != 0 {
+        if b.hard_error {
             self.retire = true;
         }
         b.count = 0;
+        b.hard_error = false;
         b.completed = Writes::default();
         b.data.clear();
         self.spare.push(b);

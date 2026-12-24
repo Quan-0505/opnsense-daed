@@ -12,12 +12,16 @@ HELPER="/usr/local/libexec/daed/daed-helper.py"
 RUN_DIR="/var/run/daed"
 LOG_DIR="/var/log/daed"
 PIDFILE="$RUN_DIR/daed.pid"
+LOGD_PIDFILE="$RUN_DIR/daed-logd.pid"
 WATCHDOG_PIDFILE="$RUN_DIR/watchdog.pid"
 STOP_FLAG="$RUN_DIR/stopping"
 CTRL_SOCK="$RUN_DIR/control.sock"
 WD_LOG="$LOG_DIR/watchdog.log"
 
 mkdir -p "$RUN_DIR" "$LOG_DIR" /usr/local/etc/daed /usr/local/share/dae
+if [ "${DAED_WATCHDOG_LOCKED:-0}" != "1" ]; then
+    exec /usr/bin/lockf -k -t 0 "$RUN_DIR/watchdog.lock" env DAED_WATCHDOG_LOCKED=1 "$0" "$@"
+fi
 echo $$ > "$WATCHDOG_PIDFILE"
 
 log_msg() {
@@ -114,26 +118,39 @@ check_liveness() {
     return $?
 }
 
+DAEMON_PID=""
 CHILD_PID=""
+
+stop_daed_pair() {
+    local sig="${1:-TERM}"
+    if [ -n "$CHILD_PID" ] && kill -0 "$CHILD_PID" 2>/dev/null; then
+        kill "-$sig" "$CHILD_PID" 2>/dev/null || true
+    fi
+    if [ -n "$DAEMON_PID" ] && kill -0 "$DAEMON_PID" 2>/dev/null; then
+        kill "-$sig" "$DAEMON_PID" 2>/dev/null || true
+    fi
+}
 
 on_term() {
     log_msg "received stop signal; shutting down cleanly"
     touch "$STOP_FLAG"
     clear_pf_only
-    if [ -n "$CHILD_PID" ] && kill -0 "$CHILD_PID" 2>/dev/null; then
-        kill "$CHILD_PID" 2>/dev/null || true
+    if [ -n "$DAEMON_PID" ] || [ -n "$CHILD_PID" ]; then
+        stop_daed_pair TERM
         local i=0
-        while [ $i -lt 25 ] && kill -0 "$CHILD_PID" 2>/dev/null; do
+        while [ $i -lt 25 ]; do
+            if { [ -z "$DAEMON_PID" ] || ! kill -0 "$DAEMON_PID" 2>/dev/null; } && \
+               { [ -z "$CHILD_PID" ] || ! kill -0 "$CHILD_PID" 2>/dev/null; }; then
+                break
+            fi
             sleep 0.2
             i=$((i + 1))
         done
-        if kill -0 "$CHILD_PID" 2>/dev/null; then
-            kill -9 "$CHILD_PID" 2>/dev/null || true
-        fi
-        wait "$CHILD_PID" 2>/dev/null || true
+        stop_daed_pair KILL
+        [ -n "$DAEMON_PID" ] && wait "$DAEMON_PID" 2>/dev/null || true
     fi
     destroy_tun_after_exit
-    rm -f "$PIDFILE" "$WATCHDOG_PIDFILE" "$CTRL_SOCK"
+    rm -f "$PIDFILE" "$LOGD_PIDFILE" "$WATCHDOG_PIDFILE" "$CTRL_SOCK"
     exit 0
 }
 
@@ -150,20 +167,27 @@ while [ ! -f "$STOP_FLAG" ]; do
         sleep 5
         continue
     fi
-    rm -f "$CTRL_SOCK"
+    rm -f "$CTRL_SOCK" "$PIDFILE" "$LOGD_PIDFILE"
     start_ts=$(date +%s)
 
-    "$DAED_BIN" run \
+    /usr/sbin/daemon -H -P "$LOGD_PIDFILE" -p "$PIDFILE" -o "$LOG_DIR/daed.log" \
+        "$DAED_BIN" run \
         -c /usr/local/etc/daed \
         --listen "${DAED_LISTEN_ADDR}:${DAED_LISTEN_PORT}" \
         --web-root /usr/local/share/daed/web \
-        --control "$CTRL_SOCK" >> "$LOG_DIR/daed.log" 2>&1 &
-    CHILD_PID=$!
-    echo "$CHILD_PID" > "$PIDFILE"
-    log_msg "spawned daed child pid=$CHILD_PID listen=${DAED_LISTEN_ADDR}:${DAED_LISTEN_PORT}"
+        --control "$CTRL_SOCK" &
+    DAEMON_PID=$!
+    CHILD_PID=""
+    w=0
+    while [ ! -s "$PIDFILE" ] && kill -0 "$DAEMON_PID" 2>/dev/null && [ "$w" -lt 30 ]; do
+        sleep 0.1
+        w=$((w + 1))
+    done
+    CHILD_PID=$(cat "$PIDFILE" 2>/dev/null || true)
+    log_msg "spawned daed child pid=${CHILD_PID:-unknown} supervisor=$DAEMON_PID listen=${DAED_LISTEN_ADDR}:${DAED_LISTEN_PORT}"
 
     if "$DAED_BIN" wait-ready --control "$CTRL_SOCK" --timeout 20s >/dev/null 2>&1 &&
-       kill -0 "$CHILD_PID" 2>/dev/null && [ ! -f "$STOP_FLAG" ] && /sbin/ifconfig daed0 >/dev/null 2>&1; then
+       kill -0 "$DAEMON_PID" 2>/dev/null && [ ! -f "$STOP_FLAG" ] && /sbin/ifconfig daed0 >/dev/null 2>&1; then
         "$HELPER" apply-pf >/dev/null 2>&1 || log_msg "WARN: startup PF verification failed"
     else
         clear_pf_only
@@ -172,7 +196,7 @@ while [ ! -f "$STOP_FLAG" ]; do
     tick=0
     hang_fails=0
     hung_killed=0
-    while [ ! -f "$STOP_FLAG" ] && kill -0 "$CHILD_PID" 2>/dev/null; do
+    while [ ! -f "$STOP_FLAG" ] && kill -0 "$DAEMON_PID" 2>/dev/null; do
         sleep 1
         tick=$((tick + 1))
         if [ $((tick % 10)) -eq 0 ]; then
@@ -181,12 +205,12 @@ while [ ! -f "$STOP_FLAG" ]; do
                 hang_fails=0
             else
                 hang_fails=$((hang_fails + 1))
-                log_msg "WARN: daed pid=$CHILD_PID liveness probe timeout (${hang_fails}/2)"
+                log_msg "WARN: daed pid=${CHILD_PID:-$DAEMON_PID} liveness probe timeout (${hang_fails}/2)"
                 if [ "$hang_fails" -ge 2 ]; then
-                    log_msg "ALERT: daed pid=$CHILD_PID failed 2 consecutive liveness probes (hung/deadlocked); attempting local PF release before restart"
+                    log_msg "ALERT: daed pid=${CHILD_PID:-$DAEMON_PID} failed 2 consecutive liveness probes (hung/deadlocked); attempting local PF release before restart"
                     # 必须先清 PF 再 kill -9 释放 /dev/tun fd，避免 ifconfig daed0 destroy 在冻结进程持有 fd 时阻塞
                     clear_pf_only
-                    kill -9 "$CHILD_PID" 2>/dev/null || true
+                    stop_daed_pair KILL
                     hung_killed=1
                     break
                 fi
@@ -200,10 +224,12 @@ while [ ! -f "$STOP_FLAG" ]; do
     fi
 
     # 进程异常崩溃或假死强杀：第一时间 Fail-Open 清 PF 保全屋直连不断网！
-    wait "$CHILD_PID" 2>/dev/null
+    wait "$DAEMON_PID" 2>/dev/null
     exit_code=$?
     fail_open_clear_pf
-    rm -f "$PIDFILE" "$CTRL_SOCK"
+    rm -f "$PIDFILE" "$LOGD_PIDFILE" "$CTRL_SOCK"
+    DAEMON_PID=""
+    CHILD_PID=""
 
     now_ts=$(date +%s)
     lived=$((now_ts - start_ts))
@@ -211,7 +237,7 @@ while [ ! -f "$STOP_FLAG" ]; do
         backoff=2
     fi
     if [ "$hung_killed" -eq 0 ]; then
-        log_msg "ALERT: daed pid=$CHILD_PID exited unexpectedly (code=$exit_code, lived=${lived}s); local PF release attempted, restarting in ${backoff}s"
+        log_msg "ALERT: daed supervisor exited unexpectedly (code=$exit_code, lived=${lived}s); local PF release attempted, restarting in ${backoff}s"
     fi
 
     # 退避等待期间可随时响应停止信号

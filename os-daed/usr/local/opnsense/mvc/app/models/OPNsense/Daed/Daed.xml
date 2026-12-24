@@ -62,7 +62,7 @@
                 </OptionValues>
             </tun_mtu>
             <disable_lan_lro type="BooleanField">
-                <Default>0</Default>
+                <Default>1</Default>
                 <Required>Y</Required>
             </disable_lan_lro>
             <scope_mode type="OptionField">

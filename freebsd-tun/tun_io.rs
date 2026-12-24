@@ -51,7 +51,7 @@ const RETRY_LIMIT: Duration = Duration::from_millis(50);
 
 pub(super) struct Egress {
     writer: Option<Writer>,
-    disabled: bool,
+    disabled_until: Option<Instant>,
     pub allow: bool,
     hot: u8,
     large: usize,
@@ -72,7 +72,7 @@ impl Egress {
             fd,
             mtu,
             writer: None,
-            disabled: false,
+            disabled_until: None,
             allow: true,
             hot: 0,
             large: 0,
@@ -103,7 +103,7 @@ impl Egress {
             if w.should_retire() {
                 self.finish();
                 self.writes.writer.fallback += 1;
-                self.disabled = true;
+                self.disabled_until = Some(Instant::now() + Duration::from_secs(30));
             }
         }
     }
@@ -116,19 +116,23 @@ impl Egress {
         if !self.backlog.is_empty() {
             return false;
         }
-        if buf.len() > 768 && self.allow && !self.disabled {
+        let writer_ready = self
+            .disabled_until
+            .is_none_or(|until| Instant::now() >= until);
+        if buf.len() > 768 && self.allow && writer_ready {
             self.large += 1;
             if self.large >= LARGE_THRESHOLD {
                 self.hot = KEEP_HOT;
                 if self.writer.is_none() {
                     match Writer::start(self.fd, self.mtu) {
                         Ok(w) => {
+                            self.disabled_until = None;
                             self.writes.writer.starts += 1;
                             self.writer = Some(w);
                         }
                         Err(_) => {
                             self.writes.writer.fallback += 1;
-                            self.disabled = true;
+                            self.disabled_until = Some(Instant::now() + Duration::from_secs(30));
                         }
                     }
                 }
@@ -365,7 +369,7 @@ mod tests {
             assert_eq!(v[5..804], [i; 799]);
         }
         assert_eq!(out.writes.writer.fallback, 1);
-        assert!(out.disabled && out.writer.is_none());
+        assert!(out.disabled_until.is_some() && out.writer.is_none());
         assert_eq!(out.writes.failed, 0);
         assert_eq!(out.writes.frames, 98);
     }
@@ -484,24 +488,26 @@ mod tests {
         out.large = LARGE_THRESHOLD - 1;
         send_tcp(&mut out, 900, |buf| buf[1..].fill(1));
         let start = Instant::now();
-        while out.writer.is_some() {
+        while out.writes.failed == 0 {
             assert!(start.elapsed() < Duration::from_secs(3));
             out.turn();
             std::thread::sleep(Duration::from_millis(1));
         }
-        assert_eq!(out.writes.writer.fallback, 1);
+        assert!(out.writer.is_some());
+        assert_eq!(out.writes.writer.fallback, 0);
         assert!(out.writes.writer.write_max_us >= 50_000);
         assert_eq!(out.writes.writer.slow_groups, 1);
         assert_eq!(out.writes.failed, 1);
         assert_eq!(out.writes.frames, 0);
-        assert_eq!(out.writes.writer.pending, 0);
         let mut buf = [0; 950];
         while b.recv(&mut buf).is_ok() {}
+        out.finish();
+        assert_eq!(out.writes.writer.pending, 0);
         out.reply(vec![3; 900]);
         assert_eq!(b.recv(&mut buf).unwrap(), 900);
         assert_eq!(buf[0], 3);
         assert_eq!(out.writes.frames, 1);
-        assert!(out.disabled);
+        assert!(out.disabled_until.is_none());
     }
 
     #[test]
@@ -537,7 +543,7 @@ mod tests {
         a.set_nonblocking(true).unwrap();
         let mut out = Egress::new(a.as_raw_fd(), 1500);
         // Exercise the synchronous path separately from writer retirement.
-        out.disabled = true;
+        out.disabled_until = Some(Instant::now() + Duration::from_secs(30));
         for _ in 0..16384 {
             out.reply(vec![9; 1000]);
             if out.depth() > 0 {

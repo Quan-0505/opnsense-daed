@@ -124,7 +124,7 @@ class VerifiedOperations(unittest.TestCase):
             for line in Path(args[4]).read_text(encoding="utf-8").splitlines():
                 if line.startswith("table <daed_clients"):
                     self.tables[line.split("<")[1].split(">")[0]] = line.split("{ ")[1].split(" }")[0].replace(", ","\n")
-                if line.startswith("pass quick"):
+                if line.startswith("pass quick") or line.startswith("block "):
                     self.lines.append(line)
                 if line.startswith("pass in"):
                     for proto in ("tcp","udp"):

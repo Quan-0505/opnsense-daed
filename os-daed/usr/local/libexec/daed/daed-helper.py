@@ -83,7 +83,7 @@ def parse_env():
         "DAED_DNS_HIJACK": "1",
         "DAED_IPV6_PROXY": "0",
         "DAED_TUN_MTU": "1500",
-        "DAED_DISABLE_LAN_LRO": "0",
+        "DAED_DISABLE_LAN_LRO": "1",
         "DAED_INCLUDE_SOURCES": "none",
         "DAED_SCOPE_MODE": "legacy",
         "DAED_EXCLUDE_SOURCES": "",
@@ -1058,7 +1058,7 @@ def _apply_locked(check_only=False):
         import daed_egress_probe as probe
         if not probe.bootstrap(_egress_host(), env):
             print("DOMAIN_SELECTION_DEFERRED", file=sys.stderr)
-    if env.get("DAED_DISABLE_LAN_LRO", "0") == "1":
+    if env.get("DAED_DISABLE_LAN_LRO", "1") == "1":
         _tune_interfaces(ifaces)
     print("PF_ANCHOR_APPLIED")
     return 0
@@ -1066,19 +1066,25 @@ def _apply_locked(check_only=False):
 
 def _tune_interfaces(ifaces):
     tuned = set()
-    for item in ifaces:
-        for phys in resolve_underlying_physical_devs(item["device"]):
-            if phys in tuned:
+    all_ifaces = list(ifaces)
+    try:
+        all_ifaces.extend(resolve_opnsense_interfaces("wan"))
+    except Exception:
+        pass
+    for item in all_ifaces:
+        dev = item["device"]
+        for cand in [dev] + resolve_underlying_physical_devs(dev):
+            if cand in tuned:
                 continue
-            tuned.add(phys)
-            rc, raw, _ = run_cmd(["/sbin/ifconfig", phys])
+            tuned.add(cand)
+            rc, raw, _ = run_cmd(["/sbin/ifconfig", cand])
             if rc:
                 print("NIC_CHECK_FAILED", file=sys.stderr)
                 continue
             opts = re.search(r"options=[0-9a-fA-F]+<([^>]+)>", raw)
             enabled = set(opts[1].split(",")) if opts else set()
             for flags, action in (({"LRO"}, "-lro"), ({"TOE4", "TOE6"}, "-toe")):
-                if flags & enabled and run_cmd(["/sbin/ifconfig", phys, action])[0]:
+                if flags & enabled and run_cmd(["/sbin/ifconfig", cand, action])[0]:
                     print("NIC_TUNING_FAILED", file=sys.stderr)
 
 

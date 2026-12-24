@@ -13,6 +13,7 @@ load_rc_config $name
 : ${daed_enable:="NO"}
 
 daed_pidfile="/var/run/daed/daed.pid"
+logd_pidfile="/var/run/daed/daed-logd.pid"
 watchdog_pidfile="/var/run/daed/watchdog.pid"
 stop_flag="/var/run/daed/stopping"
 daed_bin="/usr/local/bin/daed"
@@ -56,6 +57,17 @@ daed_is_running() {
     return 1
 }
 
+watchdog_is_running() {
+    if [ -f "$watchdog_pidfile" ]; then
+        local wp
+        wp=$(cat "$watchdog_pidfile" 2>/dev/null)
+        if [ -n "$wp" ] && kill -0 "$wp" 2>/dev/null; then
+            return 0
+        fi
+    fi
+    return 1
+}
+
 daed_start() {
     load_daed_env
     mkdir -p /var/run/daed /var/log/daed /usr/local/etc/daed /usr/local/share/dae
@@ -71,6 +83,9 @@ daed_start() {
             return 0
         fi
         # 进程处于待机态（用户在内部关过开关），先停服并置 running=1 再拉起核心
+        daed_stop >/dev/null 2>&1 || true
+    elif watchdog_is_running; then
+        # 处于看门狗退避窗口时先回收旧看门狗，杜绝双实例脑裂
         daed_stop >/dev/null 2>&1 || true
     fi
     if [ -x "$helper" ]; then
@@ -93,11 +108,14 @@ daed_start() {
     fi
 
     if ! "$daed_bin" wait-ready --control /var/run/daed/control.sock --timeout 20s >/dev/null 2>&1; then
-        [ ! -x "$helper" ] || "$helper" clear-pf
+        daed_stop >/dev/null 2>&1 || true
         echo "DAED_START_NOT_READY" >&2
         return 1
     fi
-    [ -x "$helper" ] && "$helper" apply-pf || return 1
+    if [ ! -x "$helper" ] || ! "$helper" apply-pf; then
+        daed_stop >/dev/null 2>&1 || true
+        return 1
+    fi
     echo "DAED_OK_STARTED"
 }
 
@@ -137,7 +155,7 @@ daed_stop() {
             kill -9 "$p" 2>/dev/null || true
         fi
     fi
-    rm -f "$daed_pidfile" "$watchdog_pidfile" "$stop_flag" /var/run/daed/control.sock
+    rm -f "$daed_pidfile" "$logd_pidfile" "$watchdog_pidfile" "$stop_flag" /var/run/daed/control.sock
     /sbin/ifconfig daed0 destroy >/dev/null 2>&1 || true
     "$helper" clear-pf || return 1
     if /sbin/ifconfig daed0 >/dev/null 2>&1 || /bin/pgrep -f '^/usr/local/bin/daed run ' >/dev/null 2>&1; then

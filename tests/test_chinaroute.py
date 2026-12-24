@@ -67,7 +67,9 @@ class IntervalTests(unittest.TestCase):
             self.assertEqual([x for x in new if " inet6 " in x], [x for x in original if " inet6 " in x])
             self.assertFalse(any(ipaddress.ip_address("192.0.2.37") in ipaddress.ip_network(n)
                                  for n in managed["daed_clients4"]))
-            steer = [x for x in new if " inet " in x]
+            inet_rules = [x for x in new if " inet " in x]
+            self.assertEqual(inet_rules[0], "block drop in quick on vtnet1 inet all tagged APPDPI_BLOCK")
+            steer = [x for x in inet_rules if "route-to" in x]
             self.assertIn("port 53", steer[0])
             self.assertIn("to ! <daed_route4>", steer[1])
             self.assertNotIn("<ChinaRoute>", "\n".join(new))

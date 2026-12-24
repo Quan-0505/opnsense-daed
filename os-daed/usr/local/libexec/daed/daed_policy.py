@@ -123,6 +123,8 @@ def compile_plan(env, ifaces, pf_table_file, route_file="/var/run/daed/route4.ta
             tables[name] = [str(n) for n in effective]
             lines.append(f"table <{name}> persist {{ " + ", ".join(tables[name]) + " }")
             lead = f"pass in quick on {dev} route-to (daed0 {gw}) {family} proto {{ tcp, udp }} from <{name}>"
+            # 尊重 AppDPI 等前置打标阻断，禁止 pass in quick 短路安全封禁（显式带 all 匹配 pfctl -sr 规范输出）
+            lines.append(f"block drop in quick on {dev} {family} all tagged APPDPI_BLOCK")
             if dns:
                 lines.append(f"{lead} to any port 53 no state")
             if focus and version == 4:
