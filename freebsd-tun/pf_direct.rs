@@ -691,7 +691,7 @@ mod tests {
         );
         assert_eq!(r4["status"], "warn");
         let active4 = parse_pf_table_output(&fs::read_to_string(&active_file).unwrap()).unwrap();
-        assert!(active4.contains("192.168.5.1/32"));
+        assert!(active4.contains("192.0.2.1/32"));
         assert!(!active4.contains("203.0.113.8/32"));
 
         // 5. file-only 模式只更新纯核心文件，不调用 pfctl。
